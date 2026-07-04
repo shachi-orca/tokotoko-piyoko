@@ -955,7 +955,7 @@ function drawPlaying(){
 
   // プレイヤー
   const bounce=jumping?0:Math.sin(frame*0.3)*2;
-  drawChar(px,py-pH+bounce,cs,frame,skin);
+  drawChar(px,py+bounce,cs,frame,skin);
 
   // 進化演出
   if(evolveTimer>0){
