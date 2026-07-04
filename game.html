@@ -6,22 +6,54 @@
 <title>トコトコひよこ散歩</title>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
-body {
+html,body {
   background:#1a1a2e;
-  display:flex; flex-direction:column;
-  align-items:center; justify-content:center;
-  min-height:100vh; font-family:'Helvetica Neue',sans-serif;
+  width:100%; height:100%;
+  font-family:'Helvetica Neue',sans-serif;
   overflow:hidden;
+}
+#gameOuter {
+  width:100vw; height:100vh;
+  display:flex; align-items:center; justify-content:center;
 }
 #gameWrapper {
   position:relative;
-  width:800px; max-width:100vw;
+  width:800px;
+  flex-shrink:0;
 }
 canvas {
   display:block;
   width:100%; height:auto;
-  border-radius:12px;
+  border-radius:12px 12px 0 0;
   box-shadow:0 8px 40px rgba(0,0,0,0.6);
+}
+#controlBar {
+  display:none;
+  width:100%;
+  background:#2e7d32;
+  border-radius:0 0 12px 12px;
+  overflow:hidden;
+}
+#controlBar.show { display:flex; }
+#jumpZone {
+  flex:1;
+  background:#388E3C;
+  color:rgba(255,255,255,0.85);
+  font-size:16px; font-weight:bold;
+  text-align:center;
+  padding:26px 0;
+  -webkit-user-select:none; user-select:none;
+  border:none;
+}
+#titleZone {
+  flex:0 0 130px;
+  background:#455A64;
+  color:#fff;
+  font-size:13px; font-weight:bold;
+  text-align:center;
+  padding:26px 0;
+  -webkit-user-select:none; user-select:none;
+  border:none; border-left:2px solid rgba(255,255,255,0.15);
 }
 #touchHint {
   color:rgba(255,255,255,0.4);
@@ -31,9 +63,15 @@ canvas {
 </style>
 </head>
 <body>
+<div id="gameOuter">
 <div id="gameWrapper">
   <canvas id="c" width="800" height="400"></canvas>
+  <div id="controlBar">
+    <button id="jumpZone">👆 タップでジャンプ</button>
+    <button id="titleZone">🏠 タイトルへ</button>
+  </div>
   <div id="touchHint">タップ or スペースでジャンプ</div>
+</div>
 </div>
 <script>
 const W=800,H=400,GROUND=310;
@@ -89,7 +127,7 @@ let px,py,pvx,pvy,pW,pH,jumping,jumpCount,jumpTotal,spaceDown;
 
 // ゲーム変数
 let score,distance,gameSpeed,cloverCount,frame;
-let spawnTimer,itemSpawnTimer;
+let spawnTimer,itemSpawnTimer,lastEnemyType;
 let obstacles,items;
 let clouds,grasses;
 let evolveTimer,evolveStage,prevStage;
@@ -142,7 +180,7 @@ function reset(){
   px=60; py=GROUND; pW=24; pH=30;
   pvx=0; pvy=0; jumping=false; jumpCount=0; jumpTotal=0; spaceDown=false;
   score=0; distance=0; cloverCount=0; frame=0;
-  spawnTimer=0; itemSpawnTimer=0;
+  spawnTimer=0; itemSpawnTimer=0; lastEnemyType=null;
   obstacles=[]; items=[];
   clouds=[[200,80],[600,50],[900,100]];
   grasses=[[100,330],[300,330],[500,330],[700,330],[900,330]];
@@ -193,18 +231,49 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('keyup',e=>{
   if(e.key===' ') spaceDown=false;
 });
+// タッチ/クリック座標をキャンバス内部座標（800x400）に変換
+function getCanvasPos(e){
+  const rect=canvas.getBoundingClientRect();
+  const cx=(e.touches&&e.touches[0])?e.touches[0].clientX:e.clientX;
+  const cy=(e.touches&&e.touches[0])?e.touches[0].clientY:e.clientY;
+  return{
+    x:(cx-rect.left)*(W/rect.width),
+    y:(cy-rect.top)*(H/rect.height)
+  };
+}
 canvas.addEventListener('touchstart',e=>{
   e.preventDefault();
-  handleTap();
+  const p=getCanvasPos(e);
+  handleTap(p.x,p.y);
 },{passive:false});
 canvas.addEventListener('mousedown',e=>{
-  handleTap();
+  const p=getCanvasPos(e);
+  handleTap(p.x,p.y);
 });
-function handleTap(){
-  if(state==='playing') doJump();
-  else if(state==='title') titleSelect();
-  else if(state==='gameover'){reset();state='playing';}
-  else if(state==='howto') state='title';
+// 操作バー：ジャンプ広域タップ＋プレイ中にタイトルへ戻るボタン
+const jumpZoneEl=document.getElementById('jumpZone');
+const titleZoneEl=document.getElementById('titleZone');
+const controlBarEl=document.getElementById('controlBar');
+jumpZoneEl.addEventListener('touchstart',e=>{e.preventDefault();if(state==='playing')doJump();},{passive:false});
+jumpZoneEl.addEventListener('mousedown',e=>{e.preventDefault();if(state==='playing')doJump();});
+titleZoneEl.addEventListener('touchstart',e=>{e.preventDefault();if(state==='playing')state='title';},{passive:false});
+titleZoneEl.addEventListener('mousedown',e=>{e.preventDefault();if(state==='playing')state='title';});
+function handleTap(x,y){
+  if(state==='playing'){ doJump(); }
+  else if(state==='title'){ titleTap(x,y); }
+  else if(state==='gameover'){ gameOverTap(x,y); }
+  else if(state==='howto'){ state='title'; }
+}
+// タイトル：メニュー項目を直接タップして選択＋決定
+function titleTap(x,y){
+  for(let i=0;i<MENU_ITEMS.length;i++){
+    const zx1=W/2-160, zx2=W/2+160, zy1=148+i*40, zy2=zy1+34;
+    if(x>=zx1&&x<=zx2&&y>=zy1&&y<=zy2){
+      menuIndex=i;
+      titleSelect();
+      return;
+    }
+  }
 }
 function titleSelect(){
   if(menuIndex===0){reset();state='playing';}
@@ -216,6 +285,13 @@ function titleSelect(){
     skinKey=keys[(keys.indexOf(skinKey)+1)%keys.length];
   } else if(menuIndex===3){
     state='howto';
+  }
+}
+// ゲームオーバー：リトライ／タイトルへ、を別ゾーンでタップ判定
+function gameOverTap(x,y){
+  if(y>=300&&y<=336){
+    if(x>=100&&x<=W/2-10){ reset(); state='playing'; return; }
+    if(x>=W/2+10&&x<=700){ state='title'; return; }
   }
 }
 
@@ -286,13 +362,22 @@ function update(){
   spawnTimer++;
   const sMin=cs<5?d.spawnMin:d.spawnMin/2;
   const sMax=cs<5?d.spawnMax:d.spawnMax/2;
-  const interval=Math.max(sMin,sMin+Math.random()*(sMax-sMin)-gameSpeed);
+  let interval=Math.max(sMin,sMin+Math.random()*(sMax-sMin)-gameSpeed);
+  // ジャンプ力が低い段階ほど、着地地点に次の障害物が重ならないよう最低間隔を広げる
+  // （1段ジャンプしかできないのに着地点に次の敵がいて回避不能、という事故を防ぐ）
+  const jumpLimitNow=cs>=9?3:cs>=6?2:1;
+  const airtime=2*12/d.gravity; // 1回のジャンプの滞空フレーム数の目安
+  const safetyMult=jumpLimitNow===1?1.7:jumpLimitNow===2?1.25:1.0;
+  interval=Math.max(interval,airtime*safetyMult);
   if(spawnTimer>interval){
     spawnTimer=0;
-    const pool=Object.keys(ENEMY_SPEC).filter(k=>cs>=ENEMY_SPEC[k].debut);
-    const t=pool[Math.floor(Math.random()*pool.length)]||'rock';
+    // 直近の敵タイプは連続させない（同じ敵が続く単調さを避けつつランダム性は維持）
+    const pool=Object.keys(ENEMY_SPEC).filter(k=>cs>=ENEMY_SPEC[k].debut && k!==lastEnemyType);
+    const finalPool=pool.length?pool:Object.keys(ENEMY_SPEC).filter(k=>cs>=ENEMY_SPEC[k].debut);
+    const t=finalPool[Math.floor(Math.random()*finalPool.length)]||'rock';
     const sp=ENEMY_SPEC[t];
     obstacles.push({x:W,y:sp.y,w:sp.w,h:sp.h,sp:sp.speed,type:t});
+    lastEnemyType=t;
   }
 
   // 悪霊鴉ボス（不死鳥ステージ限定・その場ホバー型）
@@ -393,6 +478,7 @@ function update(){
 
   // 不死鳥固有（炎チャージ・ビーム・悪霊鴉撃破）
   if(cs===10){ if(flameCharge<flameMax) flameCharge++; }
+  if(flameEffectTimer>0) flameEffectTimer--;
   flameParticles=flameParticles.filter(p=>{
     p[0]+=p[4]; p[1]+=p[5]; p[5]-=0.3; p[3]--; p[2]=Math.max(0,p[2]-8);
     return p[3]>0;
@@ -1638,9 +1724,14 @@ function drawGameOver(){
     ctx.font=i===0?'bold 14px sans-serif':'13px sans-serif';
     ctx.fillText(txt,W/2,148+i*30);
   }
-  ctx.fillStyle='#444';
-  ctx.font='13px sans-serif';
-  ctx.fillText('【 R 】リトライ   【 B / ESC 】タイトルへ   タップでリトライ',W/2,320);
+  // リトライ／タイトルへ（タップ対象が分かるボタン表示）
+  ctx.fillStyle='#43A047';
+  roundRect(100,300,W/2-110,36,8); ctx.fill();
+  ctx.fillStyle='#607D8B';
+  roundRect(W/2+10,300,700-(W/2+10),36,8); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font='bold 14px sans-serif'; ctx.textAlign='center';
+  ctx.fillText('🔄 リトライ（R）',100+(W/2-110)/2,323);
+  ctx.fillText('🏠 タイトルへ（B/ESC）',W/2+10+(700-(W/2+10))/2,323);
   ctx.textAlign='left';
 }
 
@@ -1694,6 +1785,14 @@ function roundRect(x,y,w,h,r){
 }
 
 // ── メインループ ──────────────────────────────
+const touchHintEl=document.getElementById('touchHint');
+const TOUCH_HINTS={
+  title:'メニューをタップして選択',
+  playing:'タップ or スペースでジャンプ',
+  gameover:'ボタンをタップして選択',
+  howto:'タップで戻る',
+};
+let _lastHintState=null;
 function loop(){
   ctx.clearRect(0,0,W,H);
   update();
@@ -1701,8 +1800,28 @@ function loop(){
   else if(state==='playing') drawPlaying();
   else if(state==='gameover') drawGameOver();
   else if(state==='howto') drawHowTo();
+  if(state!==_lastHintState){
+    touchHintEl.textContent=TOUCH_HINTS[state]||'';
+    controlBarEl.classList.toggle('show',state==='playing');
+    _lastHintState=state;
+  }
   requestAnimationFrame(loop);
 }
+
+// 画面サイズに合わせて拡大縮小（縦横どちらの向きでも画面内に収まるように）
+const gameOuterEl=document.getElementById('gameOuter');
+const gameWrapperEl=document.getElementById('gameWrapper');
+function fitGame(){
+  gameWrapperEl.style.transform='scale(1)';
+  const naturalW=gameWrapperEl.offsetWidth;
+  const naturalH=gameWrapperEl.offsetHeight;
+  const availW=window.innerWidth;
+  const availH=window.innerHeight;
+  const scale=Math.min(availW/naturalW, availH/naturalH);
+  gameWrapperEl.style.transform=`scale(${scale})`;
+}
+window.addEventListener('resize',fitGame);
+window.addEventListener('orientationchange',()=>setTimeout(fitGame,50));
 
 // 初期化
 try{
@@ -1712,6 +1831,7 @@ try{
 reset();
 state='title';
 loop();
+fitGame();
 </script>
 </body>
 </html>
