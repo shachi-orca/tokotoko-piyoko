@@ -50,6 +50,8 @@ MISSION_POOL = [
     {"text": "200m 走り切ろう！",          "key": "dist_200",    "check": lambda g: g.distance >= 200},
     {"text": "10回ジャンプしよう！",       "key": "jump_10",     "check": lambda g: g.jump_total >= 10},
     {"text": "30回ジャンプしよう！",       "key": "jump_30",     "check": lambda g: g.jump_total >= 30},
+    {"text": "どんぐりを2個とろう！",      "key": "acorn_2",     "check": lambda g: g.acorn_count >= 2},
+    {"text": "悪霊鴉を撃破しよう！",       "key": "akuryo_1",    "check": lambda g: g.akuryo_kills >= 1},
 ]
 
 # スキン定義（ボディカラーだけ変える簡易版）
@@ -352,7 +354,21 @@ class PiyokoGame:
         self.score = 0
         self.distance = 0
         self.clover_count = 0       # ミッション用
+        self.acorn_count = 0        # ミッション用（どんぐり）
+        self.akuryo_kills = 0       # ミッション用（悪霊鴉撃破数）
         self.has_shield = False
+
+        # 加点・撃破のフローティング表示
+        self.popups = []            # [x, y, text, color, life]
+        self.boss_defeat_flash = 0
+
+        # 取得アイテムのバフ
+        self.item_invincible = 0    # 金の羽根：無敵タイマー
+        self.jump_boost_timer = 0   # 水滴：段階ジャンプ+1段タイマー
+
+        # 悪霊鴉ボス（不死鳥ステージ）
+        self.akuryo_timer = 0       # 出現クールダウン
+        self.akuryo_hit_flash = 0   # 被弾フラッシュ
 
         # 進化演出
         self.evolve_timer = 0
@@ -367,6 +383,7 @@ class PiyokoGame:
         self.flame_max = 180
         self.flame_effect_timer = 0
         self.flame_target_x = 0
+        self.flame_target_y = 310
         self.flame_particles = []
 
         # 雷鳥
@@ -385,6 +402,7 @@ class PiyokoGame:
         self.eagle_dive_speed = 0
         self.eagle_impact_timer = 0
         self.eagle_wind_particles = []
+        self.eagle_feathers = []      # 着地で舞う羽根
         self.eagle_landing_y = 0
 
         # フクロウ
@@ -434,15 +452,15 @@ class PiyokoGame:
             if key == "space":
                 self.space_pressed = True
                 cs = self.get_current_stage()
-                if cs >= 9:
-                    if self.jump_count < 3:
-                        self._do_jump()
-                elif cs >= 6:
-                    if self.jump_count < 2:
-                        self._do_jump()
-                else:
-                    if self.jump_count == 0:
-                        self._do_jump()
+                # 進化段階ごとの基本ジャンプ段数
+                if   cs >= 9: limit = 3
+                elif cs >= 6: limit = 2
+                else:         limit = 1
+                # 水滴アイテム発動中は段階ジャンプ+1段
+                if self.jump_boost_timer > 0:
+                    limit += 1
+                if self.jump_count < limit:
+                    self._do_jump()
             elif key in ["Down", "s", "S"]:
                 self.down_pressed = True
                 if self.get_current_stage() == 6 and self.is_jumping and not self.eagle_dive_active:
@@ -538,6 +556,13 @@ class PiyokoGame:
                         math.cos(angle) * spd, math.sin(angle) * spd,
                         random.choice(["#B0BEC5","#ECEFF1","#78909C","#CFD8DC"])
                     ])
+                # 舞い散る羽根
+                for _ in range(9):
+                    self.eagle_feathers.append([
+                        self.dino_x + self.dino_w // 2, ground_y + self.dino_h // 2 - 6,
+                        random.uniform(-7, 7), random.uniform(-10, -3), random.uniform(0, 6.28),
+                        random.choice(["#5D4037","#3E2723","#8D6E63","#EFEBE9"]), 42
+                    ])
         elif self.is_jumping:
             if cs == 6 and self.jump_count == 2 and self.space_pressed and self.current_jump_speed < 0:
                 self.dino_y -= self.current_jump_speed * 0.3
@@ -563,18 +588,50 @@ class PiyokoGame:
                 s[0] -= s[2]; s[1] -= s[2] * 0.2
                 if s[0] < -50: s[0], s[1] = WIDTH + random.randint(50, 300), random.randint(100, HEIGHT)
 
-        # クローバー（アイテム）
+        # 取得アイテム（クローバー＋追加5種）
+        # バフタイマー消化
+        if self.item_invincible > 0:  self.item_invincible -= 1
+        if self.jump_boost_timer > 0: self.jump_boost_timer -= 1
+
         self.item_spawn_timer += 1
         if self.item_spawn_timer > random.randint(150, 250):
-            self.items.append([WIDTH, random.randint(180, 240)])
+            # 出現確率（強アイテムほどレア）
+            roll = random.random()
+            if   roll < 0.40: itype = "clover"      # +3・ミッション
+            elif roll < 0.62: itype = "bug"         # +2 虫
+            elif roll < 0.80: itype = "acorn"       # +5 どんぐり
+            elif roll < 0.90: itype = "dewdrop"     # 段階ジャンプ+1段
+            elif roll < 0.97: itype = "feather"     # 無敵
+            else:             itype = "goldclover"  # +10 黄金クローバー
+            self.items.append([WIDTH, random.randint(170, 250), itype])
             self.item_spawn_timer = 0
         for item in self.items[:]:
             item[0] -= self.game_speed
             if (self.dino_x < item[0] + self.item_w and self.dino_x + self.dino_w > item[0] and
                     self.dino_y < item[1] + self.item_h and self.dino_y + self.dino_h > item[1]):
                 self.items.remove(item)
-                self.score += 3
-                self.clover_count += 1
+                itype = item[2] if len(item) > 2 else "clover"
+                if   itype == "clover":
+                    self.score += 3; self.clover_count += 1
+                    ptxt, pcol = "+3", "#4CAF50"
+                elif itype == "bug":
+                    self.score += 2
+                    ptxt, pcol = "+2", "#8BC34A"
+                elif itype == "acorn":
+                    self.score += 5; self.acorn_count += 1
+                    ptxt, pcol = "+5", "#A1724B"
+                elif itype == "goldclover":
+                    self.score += 10; self.clover_count += 1
+                    ptxt, pcol = "+10", "#FFD700"
+                elif itype == "feather":
+                    self.item_invincible = 300   # 約5秒 無敵
+                    ptxt, pcol = "🪶 無敵!", "#FFD700"
+                elif itype == "dewdrop":
+                    self.jump_boost_timer = 360  # 約6秒 段階ジャンプ+1段
+                    ptxt, pcol = "💧 ジャンプ+1!", "#4FC3F7"
+                else:
+                    ptxt, pcol = "", "#FFFFFF"
+                self.popups.append([item[0]+10, item[1], ptxt, pcol, 45])
                 self.sound.play("clover")
                 continue
             if item[0] < -20:
@@ -590,16 +647,38 @@ class PiyokoGame:
             spawn_interval = max(diff_d["spawn_min"] // 2,
                                  random.randint(diff_d["spawn_min"] // 2, diff_d["spawn_max"] // 2) - int(self.game_speed))
         if self.spawn_timer > spawn_interval:
-            pool = ["normal"]
-            if self.score >= 30: pool.append("boiled")
-            if self.score >= 40: pool.append("uzura")
-            if self.score >= 60: pool.append("flying")
+            # 進化段階に応じて出現する敵が増えていく
+            # spec: (デビュー段階, y, 幅, 高さ, 速度倍率)
+            ENEMY_SPEC = {
+                "rock":     (0, 308, 26, 22, 1.0),   # 岩（小・全段階）
+                "rock_big": (0, 296, 40, 34, 0.95),  # 岩（大・全段階）
+                "snake":    (0, 316, 48, 14, 1.1),   # ヘビ（地を這う・長め）
+                "tanuki":   (1, 302, 30, 28, 0.9),   # タヌキ
+                "fox":      (3, 306, 34, 24, 1.2),   # キツネ
+                "weasel":   (4, 312, 26, 18, 1.5),   # イタチ
+                "cat":      (5, 302, 30, 28, 1.15),  # ネコ
+                "crow":     (5, 246, 38, 24, 1.25),  # カラス（低空・大きめ）
+                "gamecock": (6, 294, 36, 36, 1.1),   # 闘鶏
+                "wilddog":  (7, 304, 36, 26, 1.3),   # 野犬
+                "raptor":   (8, 238, 34, 20, 1.5),   # 猛禽（高速・低空）
+            }
+            pool = [name for name, sp in ENEMY_SPEC.items() if cs >= sp[0]]
+            if not pool: pool = ["snake"]
             t = random.choice(pool)
-            if   t == "normal":  self.obstacles.append([WIDTH, 304, "normal",  20, 26, 1.0])
-            elif t == "boiled":  self.obstacles.append([WIDTH, 290, "boiled",  32, 40, 0.8])
-            elif t == "uzura":   self.obstacles.append([WIDTH, 314, "uzura",   14, 16, 1.6])
-            elif t == "flying":  self.obstacles.append([WIDTH, 220, "flying",  20, 20, 1.1])
+            _, ey, ew, eh, espd = ENEMY_SPEC[t]
+            self.obstacles.append([WIDTH, ey, t, ew, eh, espd])
             self.spawn_timer = 0
+
+        # 悪霊鴉ボス（不死鳥ステージ）：その場ホバー型・炎攻撃3発で撃破
+        if cs == 10:
+            has_boss = any(o[2] == "akuryo" for o in self.obstacles)
+            if not has_boss:
+                self.akuryo_timer += 1
+                if self.akuryo_timer > 180:   # 撃破/前回から約3秒で再出現
+                    # x=プレイヤー前方310, y=高所でホバー, 速度0で居座る, hp=2
+                    self.obstacles.append([self.dino_x + 310, 100, "akuryo", 84, 72, 0.0, 2])
+                    self.akuryo_timer = 0
+        if self.akuryo_hit_flash > 0: self.akuryo_hit_flash -= 1
 
         # 鷲固有
         if cs == 6:
@@ -609,6 +688,11 @@ class PiyokoGame:
                 p[0] += p[4]; p[1] += p[5]; p[5] += 0.4
                 p[3] -= 1; p[2] = max(0, p[2] - 0.5)
                 if p[3] <= 0: self.eagle_wind_particles.remove(p)
+            for ftr in self.eagle_feathers[:]:
+                ftr[0] += ftr[2]; ftr[1] += ftr[3]; ftr[3] += 0.45
+                ftr[2] *= 0.98; ftr[4] += 0.2; ftr[6] -= 1
+                if ftr[6] <= 0 or ftr[1] > HEIGHT:
+                    self.eagle_feathers.remove(ftr)
             for obs in self.obstacles:
                 if self.dino_x + self.dino_w < obs[0] < self.dino_x + 180:
                     obs[5] = max(0.4, obs[5] - 0.01)
@@ -685,22 +769,48 @@ class PiyokoGame:
             p[0] += p[4]; p[1] += p[5]; p[5] -= 0.3; p[3] -= 1; p[2] = max(0, p[2] - 8)
             if p[3] <= 0: self.flame_particles.remove(p)
         if cs == 10 and self.flame_charge >= self.flame_max:
-            for obs in self.obstacles:
-                if self.dino_x < obs[0] < self.dino_x + 350:
-                    self.flame_target_x = obs[0] + obs[3] // 2
-                    self.flame_effect_timer = 20
-                    self.obstacles.remove(obs)
-                    self.flame_charge = 0
-                    fx, fy = self.dino_x + self.dino_w, self.dino_y + self.dino_h // 2
-                    for _ in range(18):
-                        spd = random.uniform(8, 16)
-                        ang = random.uniform(-0.4, 0.4)
-                        self.flame_particles.append([
-                            fx, fy, random.randint(8, 20), random.randint(12, 22),
-                            spd, spd * ang,
-                            random.choice(["#FF1744","#FF6D00","#FFEA00","#FF3D00","#FF9100"])
-                        ])
-                    break
+            # 悪霊鴉が居れば最優先で狙う。なければ射程内の通常敵を1体。
+            boss = next((o for o in self.obstacles if o[2] == "akuryo"), None)
+            target = boss
+            if target is None:
+                target = next((o for o in self.obstacles
+                               if self.dino_x < o[0] < self.dino_x + 350), None)
+            if target is not None:
+                self.flame_target_x = target[0] + target[3] // 2
+                self.flame_target_y = target[1] + target[4] // 2
+                self.flame_effect_timer = 20
+                self.flame_charge = 0
+                if target[2] == "akuryo":
+                    # ボスはHPを1削る。0で撃破＋ボーナス
+                    target[6] -= 1
+                    self.akuryo_hit_flash = 14
+                    if target[6] <= 0:
+                        bx = target[0] + target[3] // 2
+                        bygc = target[1] + target[4] // 2
+                        self.obstacles.remove(target)
+                        self.score += 10
+                        self.akuryo_kills += 1
+                        self.boss_defeat_flash = 26
+                        self.popups.append([bx, target[1], "☠ 撃破！ +10", "#FF1744", 70])
+                        for _ in range(44):
+                            ang = random.uniform(0, 6.28)
+                            spd = random.uniform(6, 20)
+                            self.flame_particles.append([
+                                bx, bygc, random.randint(12, 30), random.randint(16, 32),
+                                math.cos(ang)*spd, math.sin(ang)*spd,
+                                random.choice(["#FF1744","#FF6D00","#FFEA00","#7B1FA2","#E1BEE7","#9C27B0"])
+                            ])
+                else:
+                    self.obstacles.remove(target)
+                fx, fy = self.dino_x + self.dino_w, self.dino_y + self.dino_h // 2
+                for _ in range(18):
+                    spd = random.uniform(8, 16)
+                    ang = random.uniform(-0.4, 0.4)
+                    self.flame_particles.append([
+                        fx, fy, random.randint(8, 20), random.randint(12, 22),
+                        spd, spd * ang,
+                        random.choice(["#FF1744","#FF6D00","#FFEA00","#FF3D00","#FF9100"])
+                    ])
 
         if self.phoenix_invincible > 0: self.phoenix_invincible -= 1
         if self.phoenix_revive_effect > 0: self.phoenix_revive_effect -= 1
@@ -719,10 +829,16 @@ class PiyokoGame:
             hit = (self.dino_x < obs[0] + obs[3] and self.dino_x + self.dino_w > obs[0] and
                    self.dino_y < obs[1] + obs[4] and self.dino_y + self.dino_h > obs[1])
             if not hit: continue
+            is_boss = (obs[2] == "akuryo")
             if self.phoenix_invincible > 0:
                 pass
+            elif self.item_invincible > 0:
+                # 金の羽根：無敵中は通常敵を蹴散らす（ボスは消えない）
+                if not is_boss:
+                    self.obstacles.remove(obs)
             elif cs == 10 and self.phoenix_lives > 0:
-                self.obstacles.remove(obs)
+                if not is_boss:
+                    self.obstacles.remove(obs)   # ボスは衝突しても消えない
                 self.phoenix_lives -= 1
                 self.phoenix_invincible = 90
                 self.phoenix_revive_effect = 60
@@ -742,6 +858,14 @@ class PiyokoGame:
             else:
                 self._do_gameover(cs)
                 return
+
+        # フローティング加点・撃破表示の更新
+        for pp in self.popups[:]:
+            pp[1] -= 1.3   # 上に浮く
+            pp[4] -= 1
+            if pp[4] <= 0:
+                self.popups.remove(pp)
+        if self.boss_defeat_flash > 0: self.boss_defeat_flash -= 1
 
         # ミッションチェック
         self.check_missions()
@@ -769,6 +893,383 @@ class PiyokoGame:
     def _fs(self, base: int) -> int:
         """フォントスケール適用"""
         return int(base * self.font_scale)
+
+    # ── アイテム描画（クローバー＋追加5種）─────────
+    def _draw_item(self, item):
+        ix, iy = item[0], item[1]
+        itype = item[2] if len(item) > 2 else "clover"
+        f = self.frame_count
+        cv = self.canvas
+        if itype == "clover":
+            for dx, dy in [(0,0),(10,0),(0,10),(10,10)]:
+                cv.create_oval(ix+dx, iy+dy, ix+dx+10, iy+dy+10, fill="#4CAF50", outline="#2E7D32")
+            cv.create_line(ix+10, iy+18, ix+10, iy+26, fill="#2E7D32", width=2)
+        elif itype == "goldclover":
+            glow = 3 + math.sin(f*0.2)*2
+            cv.create_oval(ix-glow, iy-glow, ix+20+glow, iy+20+glow, outline="#FFF59D", width=1)
+            for dx, dy in [(0,0),(10,0),(0,10),(10,10)]:
+                cv.create_oval(ix+dx, iy+dy, ix+dx+10, iy+dy+10, fill="#FFD700", outline="#FFA000")
+            cv.create_line(ix+10, iy+18, ix+10, iy+26, fill="#FFA000", width=2)
+            cv.create_text(ix+10, iy+10, text="★", fill="#FFF8E1", font=("Helvetica", self._fs(8), "bold"))
+        elif itype == "bug":          # 青虫（加点のみ）
+            for seg in (0, 6, 12):
+                cv.create_oval(ix+4+seg, iy+8, ix+12+seg, iy+16, fill="#8BC34A", outline="#558B2F")
+            cv.create_oval(ix, iy+6, ix+9, iy+15, fill="#689F38", outline="#33691E")
+            cv.create_line(ix+3, iy+6, ix+1, iy+1, fill="#33691E", width=1)
+            cv.create_line(ix+6, iy+6, ix+8, iy+1, fill="#33691E", width=1)
+            cv.create_oval(ix+2, iy+9, ix+4, iy+11, fill="#000", outline="")
+        elif itype == "acorn":        # どんぐり
+            cv.create_oval(ix+3, iy+8, ix+17, iy+22, fill="#A1724B", outline="#6D4C41")
+            cv.create_arc(ix+2, iy+2, ix+18, iy+16, start=0, extent=180,
+                          fill="#5D4037", outline="#3E2723", style="chord")
+            cv.create_line(ix+10, iy+2, ix+10, iy-3, fill="#3E2723", width=2)
+        elif itype == "feather":      # 金の羽根（無敵）
+            glow = 3 + math.sin(f*0.25)*2
+            cv.create_oval(ix-glow, iy-glow, ix+20+glow, iy+20+glow, outline="#FFE082", width=1)
+            cv.create_polygon(ix+2, iy+18, ix+16, iy+2, ix+19, iy+6, ix+8, iy+19,
+                              fill="#FFD700", outline="#FF8F00", smooth=True)
+            cv.create_line(ix+4, iy+17, ix+17, iy+4, fill="#FFF8E1", width=1)
+        elif itype == "dewdrop":      # 水滴（段階ジャンプ+1段）
+            glow = 3 + math.sin(f*0.25)*2
+            cv.create_oval(ix-glow, iy-glow, ix+20+glow, iy+20+glow, outline="#B3E5FC", width=1)
+            cv.create_polygon(ix+10, iy+1, ix+4, iy+12, ix+16, iy+12, fill="#4FC3F7", outline="#0288D1")
+            cv.create_oval(ix+3, iy+8, ix+17, iy+20, fill="#4FC3F7", outline="#0288D1")
+            cv.create_oval(ix+7, iy+11, ix+11, iy+15, fill="#E1F5FE", outline="")
+
+    # ── 敵キャラ描画（進化段階で出現が変わる10種＋ボス）─
+    def _draw_enemy(self, obs):
+        x, y, t, w, h = obs[0], obs[1], obs[2], obs[3], obs[4]
+        f = self.frame_count
+        cv = self.canvas
+
+        if t in ("rock", "rock_big"):  # ゴツゴツした岩
+            self._draw_rock(x, y, w, h)
+
+        elif t == "snake":            # ヘビ（地を這う・長め）
+            mid = y + h/2
+            hx = x + 6
+            # 二股の舌（先端を二又に）
+            cv.create_line(hx-7, mid, hx-15, mid-3, fill="#E53935", width=2)
+            cv.create_line(hx-7, mid, hx-15, mid+3, fill="#E53935", width=2)
+            cv.create_line(hx-12, mid-1.5, hx-18, mid-3, fill="#E53935", width=2)
+            cv.create_line(hx-12, mid+1.5, hx-18, mid+3, fill="#E53935", width=2)
+            # 胴体（後ろほど細くなる長いうねり）
+            segs = 8
+            for i in range(1, segs):
+                sx = hx + i*6
+                sy = mid + math.sin(f*0.2 + i*0.8)*5
+                r = max(2.5, 6.5 - i*0.45)
+                cv.create_oval(sx-r, sy-r, sx+r, sy+r, fill="#43A047", outline="#2E7D32")
+                # 背中の斑模様
+                if i % 2 == 0:
+                    cv.create_oval(sx-r*0.5, sy-r*0.6, sx+r*0.5, sy, fill="#1B5E20", outline="")
+            # 頭
+            cv.create_oval(hx-7, mid-6, hx+8, mid+6, fill="#43A047", outline="#2E7D32")
+            cv.create_oval(hx-3, mid-3, hx, mid, fill="#FFEB3B", outline="")
+            cv.create_oval(hx-2.5, mid-2.5, hx-0.5, mid-0.5, fill="#000", outline="")
+
+        elif t == "tanuki":           # タヌキ（派手＝縞しっぽ・頬毛・濃淡）
+            # ふさふさ縞しっぽ（右後方・先端は黒）
+            cv.create_oval(x+w-8, y+h-16, x+w+12, y+h+4, fill="#6D4C41", outline="#3E2723", width=2)
+            cv.create_arc(x+w-2, y+h-14, x+w+12, y+h+2, start=200, extent=140,
+                          style="chord", fill="#3E2723", outline="")  # しっぽの黒い縞
+            cv.create_oval(x+w+5, y+h-8, x+w+12, y+h-1, fill="#212121", outline="")  # 先端
+            # 体（背は濃く腹は明るい二色）
+            cv.create_oval(x+2, y+6, x+w-2, y+h, fill="#8D6E63", outline="#3E2723", width=2)
+            cv.create_oval(x+4, y+5, x+w-6, y+16, fill="#6D4C41", outline="")        # 背中の濃い部分
+            cv.create_oval(x+7, y+14, x+w-7, y+h, fill="#F5EFE6", outline="")        # 明るい腹
+            # 耳（内側ピンク）
+            cv.create_oval(x+2, y, x+11, y+11, fill="#5D4037", outline="#3E2723")
+            cv.create_oval(x+14, y, x+23, y+11, fill="#5D4037", outline="#3E2723")
+            cv.create_oval(x+5, y+3, x+9, y+8, fill="#A1887F", outline="")
+            cv.create_oval(x+17, y+3, x+21, y+8, fill="#A1887F", outline="")
+            # 頬のふさ毛
+            cv.create_polygon(x-2, y+18, x+6, y+14, x+5, y+22, fill="#EFEBE9", outline="")
+            # 目の周りの黒マスク（タヌキらしさ強調）
+            cv.create_polygon(x+2, y+11, x+13, y+10, x+12, y+20, x+3, y+21,
+                              fill="#212121", outline="")
+            cv.create_oval(x+5, y+13, x+10, y+18, fill="#FFF", outline="")
+            cv.create_oval(x+6.5, y+14.5, x+9, y+17, fill="#000", outline="")
+            cv.create_oval(x+6, y+14.5, x+7.5, y+16, fill="#FFF", outline="")        # 目のハイライト
+            # 鼻先
+            cv.create_oval(x-1, y+16, x+5, y+22, fill="#3E2723", outline="#000")
+
+        elif t == "fox":              # キツネ
+            cv.create_polygon(x+w-4, y+6, x+w+10, y+2, x+w+12, y+14, x+w-4, y+18,
+                              fill="#FF7043", outline="#E64A19", smooth=True)
+            cv.create_oval(x+w+5, y+2, x+w+12, y+10, fill="#FFF", outline="")
+            cv.create_oval(x+6, y+6, x+w-2, y+h, fill="#FF7043", outline="#E64A19")
+            cv.create_rectangle(x+10, y+h-4, x+13, y+h+2, fill="#4E342E", outline="")
+            cv.create_rectangle(x+20, y+h-4, x+23, y+h+2, fill="#4E342E", outline="")
+            cv.create_oval(x+2, y+4, x+16, y+18, fill="#FF7043", outline="#E64A19")
+            cv.create_polygon(x+3, y+6, x+1, y-4, x+9, y+3, fill="#E64A19", outline="")
+            cv.create_polygon(x+10, y+4, x+12, y-4, x+16, y+5, fill="#E64A19", outline="")
+            cv.create_polygon(x+2, y+10, x-8, y+13, x+2, y+16, fill="#FF8A65", outline="#E64A19")
+            cv.create_oval(x-9, y+12, x-5, y+16, fill="#000", outline="")
+            cv.create_oval(x+6, y+8, x+10, y+12, fill="#FFF", outline="")
+            cv.create_oval(x+7, y+9, x+9, y+11, fill="#000", outline="")
+
+        elif t == "weasel":           # イタチ
+            cv.create_line(x+w-2, y+8, x+w+10, y+2, fill="#A1724B", width=4)
+            cv.create_oval(x+2, y+4, x+w, y+h, fill="#C8A063", outline="#A1724B")
+            cv.create_oval(x+6, y+10, x+w-2, y+h, fill="#F5E9C8", outline="")
+            cv.create_oval(x-2, y+2, x+10, y+14, fill="#C8A063", outline="#A1724B")
+            cv.create_oval(x+1, y, x+6, y+5, fill="#A1724B", outline="")
+            cv.create_oval(x-3, y+8, x+1, y+12, fill="#000", outline="")
+            cv.create_oval(x+3, y+5, x+6, y+8, fill="#000", outline="")
+            cv.create_rectangle(x+8, y+h-3, x+11, y+h+2, fill="#A1724B", outline="")
+            cv.create_rectangle(x+17, y+h-3, x+20, y+h+2, fill="#A1724B", outline="")
+
+        elif t == "cat":              # ネコ
+            cv.create_line(x+w-4, y+h-6, x+w+4, y+10, x+w-2, y+2,
+                           fill="#607D8B", width=5, smooth=True)
+            cv.create_oval(x+4, y+8, x+w-2, y+h, fill="#78909C", outline="#455A64")
+            for sxx in (x+10, x+16, x+22):
+                cv.create_line(sxx, y+10, sxx, y+h-2, fill="#546E7A", width=2)
+            cv.create_rectangle(x+8, y+h-4, x+11, y+h+2, fill="#455A64", outline="")
+            cv.create_rectangle(x+18, y+h-4, x+21, y+h+2, fill="#455A64", outline="")
+            cv.create_oval(x, y+6, x+16, y+22, fill="#78909C", outline="#455A64")
+            cv.create_polygon(x+1, y+8, x-1, y-2, x+8, y+6, fill="#78909C", outline="#455A64")
+            cv.create_polygon(x+9, y+6, x+12, y-2, x+16, y+8, fill="#78909C", outline="#455A64")
+            cv.create_polygon(x+3, y+6, x+2, y+1, x+7, y+5, fill="#F8BBD0", outline="")
+            cv.create_oval(x+3, y+11, x+7, y+16, fill="#AEEA00", outline="")
+            cv.create_oval(x+4.5, y+12, x+6, y+15.5, fill="#000", outline="")
+            cv.create_oval(x-1, y+15, x+3, y+18, fill="#F48FB1", outline="")
+            cv.create_line(x, y+16, x-8, y+14, fill="#FFF", width=1)
+            cv.create_line(x, y+17, x-8, y+19, fill="#FFF", width=1)
+
+        elif t == "crow":             # カラス（低空・大きめ）
+            flap = math.sin(f*0.3)*9
+            # 広げた翼（上下に大きく・羽先がギザギザ）
+            cv.create_polygon(x+10, y+11, x+30, y-2-flap, x+34, y+6, x+26, y+5, x+30, y+11,
+                              fill="#212121", outline="#000")
+            cv.create_polygon(x+10, y+13, x+30, y+24+flap, x+34, y+16, x+26, y+15, x+30, y+11,
+                              fill="#37474F", outline="#000")
+            # 胴体
+            cv.create_oval(x+3, y+5, x+22, y+22, fill="#212121", outline="#000", width=2)
+            # 尾羽
+            cv.create_polygon(x+18, y+10, x+34, y+12, x+18, y+18, fill="#1A1A1A", outline="#000")
+            # 頭
+            cv.create_oval(x-3, y+3, x+12, y+18, fill="#212121", outline="#000")
+            # くちばし（左・大きめ）
+            cv.create_polygon(x-3, y+7, x-15, y+10, x-3, y+14, fill="#FFB300", outline="#FF8F00")
+            cv.create_line(x-13, y+10, x-4, y+10, fill="#FF8F00", width=1)
+            # 鋭い赤目
+            cv.create_oval(x+1, y+6, x+6, y+11, fill="#FFF", outline="")
+            cv.create_oval(x+2.5, y+7.5, x+5, y+10, fill="#D50000", outline="")
+            cv.create_line(x-1, y+5, x+6, y+6, fill="#000", width=2)   # 鋭い眉
+            # 脚
+            cv.create_line(x+8, y+20, x+7, y+25, fill="#FFB300", width=2)
+            cv.create_line(x+14, y+20, x+15, y+25, fill="#FFB300", width=2)
+
+        elif t == "gamecock":         # 闘鶏
+            for col, dx, dy in [("#1B5E20",0,0),("#2E7D32",4,-4),("#FBC02D",8,-2)]:
+                cv.create_polygon(x+w-8, y+h-6, x+w+8+dx, y+6+dy, x+w+2, y+h-2,
+                                  fill=col, outline="", smooth=True)
+            cv.create_oval(x+4, y+12, x+w-4, y+h-2, fill="#6D4C41", outline="#4E342E", width=2)
+            cv.create_arc(x+8, y+16, x+w-8, y+h-4, start=20, extent=120, style="chord",
+                          fill="#8D6E63", outline="#4E342E")
+            cv.create_line(x+12, y+h-2, x+12, y+h+6, fill="#FFB300", width=3)
+            cv.create_line(x+20, y+h-2, x+20, y+h+6, fill="#FFB300", width=3)
+            cv.create_line(x+12, y+h+2, x+7, y+h+5, fill="#FFB300", width=2)
+            cv.create_oval(x+2, y+4, x+16, y+20, fill="#8D6E63", outline="#4E342E")
+            cv.create_polygon(x+3, y+4, x+1, y-3, x+6, y+2, x+9, y-3, x+12, y+2, x+14, y-2, x+14, y+6,
+                              fill="#E53935", outline="#B71C1C")
+            cv.create_oval(x+2, y+16, x+8, y+24, fill="#E53935", outline="#B71C1C")
+            cv.create_polygon(x+2, y+10, x-7, y+12, x+2, y+15, fill="#FFB300", outline="#FF8F00")
+            cv.create_oval(x+6, y+8, x+11, y+13, fill="#FFF", outline="#000")
+            cv.create_oval(x+7, y+9, x+10, y+12, fill="#000", outline="")
+            cv.create_line(x+5, y+7, x+11, y+9, fill="#B71C1C", width=2)
+
+        elif t == "wilddog":          # 野犬
+            run = (f//5) % 2
+            cv.create_line(x+w-2, y+8, x+w+10, y+4, fill="#5D4037", width=4)
+            cv.create_oval(x+6, y+6, x+w-2, y+h-2, fill="#8D6E63", outline="#5D4037")
+            cv.create_line(x+12, y+h-4, x+9+run*4, y+h+4, fill="#5D4037", width=3)
+            cv.create_line(x+24, y+h-4, x+27-run*4, y+h+4, fill="#5D4037", width=3)
+            cv.create_oval(x-2, y+8, x+14, y+22, fill="#8D6E63", outline="#5D4037")
+            cv.create_polygon(x+8, y+8, x+16, y+2, x+12, y+12, fill="#5D4037", outline="")
+            cv.create_polygon(x, y+14, x-10, y+16, x, y+19, fill="#6D4C41", outline="#5D4037")
+            cv.create_oval(x-11, y+15, x-7, y+19, fill="#000", outline="")
+            cv.create_polygon(x-6, y+18, x-4, y+22, x-2, y+18, fill="#FFF", outline="")
+            cv.create_oval(x+3, y+11, x+7, y+15, fill="#FF1744", outline="")
+            cv.create_line(x+2, y+10, x+8, y+12, fill="#3E2723", width=2)
+
+        elif t == "raptor":           # 猛禽（高速・低空）
+            flap = math.sin(f*0.35)*5
+            cv.create_polygon(x+10, y+8, x+30, y-2-flap, x+34, y+4, x+16, y+12,
+                              fill="#546E7A", outline="#37474F")
+            cv.create_polygon(x+10, y+10, x+30, y+18+flap, x+34, y+14, x+16, y+10,
+                              fill="#455A64", outline="#37474F")
+            cv.create_oval(x+2, y+5, x+18, y+17, fill="#607D8B", outline="#37474F")
+            cv.create_line(x+6, y+12, x+16, y+12, fill="#ECEFF1", width=1)
+            cv.create_line(x+6, y+14, x+16, y+14, fill="#ECEFF1", width=1)
+            cv.create_oval(x-3, y+3, x+9, y+14, fill="#455A64", outline="#37474F")
+            cv.create_polygon(x-3, y+7, x-11, y+8, x-7, y+12, x-3, y+11, fill="#FFC107", outline="#FF8F00")
+            cv.create_oval(x+1, y+5, x+5, y+9, fill="#FFEB3B", outline="#000")
+            cv.create_oval(x+2, y+6, x+4, y+8, fill="#000", outline="")
+            cv.create_line(x+8, y+16, x+6, y+20, fill="#FFC107", width=2)
+            cv.create_line(x+12, y+16, x+13, y+20, fill="#FFC107", width=2)
+
+        elif t == "akuryo":           # 悪霊鴉ボス（炎攻撃3発で撃破）
+            self._draw_akuryo(obs)
+
+        else:                         # 万一の未知タイプは赤い卵で
+            cv.create_oval(x, y, x+w, y+h, fill="#FF5252", outline="#D32F2F", width=2)
+
+    def _draw_rock(self, x, y, w, h):
+        cv = self.canvas
+        # 本体（ゴツゴツした多角形）
+        cv.create_polygon(
+            x, y+h, x+w*0.10, y+h*0.50, x+w*0.30, y+h*0.20, x+w*0.50, y+h*0.06,
+            x+w*0.72, y+h*0.18, x+w*0.92, y+h*0.48, x+w, y+h*0.78, x+w*0.88, y+h,
+            fill="#7D7D7D", outline="#4E4E4E", width=2)
+        # 上面の明るいファセット
+        cv.create_polygon(
+            x+w*0.30, y+h*0.20, x+w*0.50, y+h*0.06, x+w*0.72, y+h*0.18,
+            x+w*0.58, y+h*0.42, x+w*0.40, y+h*0.42,
+            fill="#9E9E9E", outline="")
+        # 下部の濃いファセット
+        cv.create_polygon(
+            x, y+h, x+w*0.10, y+h*0.50, x+w*0.42, y+h*0.62, x+w*0.42, y+h,
+            fill="#5E5E5E", outline="")
+        # ひび割れ
+        cv.create_line(x+w*0.44, y+h*0.22, x+w*0.50, y+h*0.6, x+w*0.40, y+h*0.92,
+                       fill="#3E3E3E", width=1)
+        cv.create_line(x+w*0.56, y+h*0.46, x+w*0.78, y+h*0.6, fill="#3E3E3E", width=1)
+        # ハイライト
+        cv.create_oval(x+w*0.46, y+h*0.16, x+w*0.56, y+h*0.28, fill="#BDBDBD", outline="")
+
+    def _draw_akuryo(self, obs):
+        x, y, w, h = obs[0], obs[1], obs[3], obs[4]
+        hp = obs[6] if len(obs) > 6 else 2
+        max_hp = 2
+        f = self.frame_count
+        cv = self.canvas
+        bob = math.sin(f*0.09)*9
+        by = y + bob
+        cx, cy = x + w/2, by + h/2
+
+        # ⓪ 地面の召喚魔法陣（影＋紫のリング）
+        sig_y = 320
+        sr = 56 + math.sin(f*0.09)*5
+        cv.create_oval(cx-sr, sig_y-12, cx+sr, sig_y+12, fill="#1A0033", outline="#4A148C", width=2)
+        cv.create_oval(cx-sr*0.66, sig_y-8, cx+sr*0.66, sig_y+8, outline="#7B1FA2", width=1)
+        for i in range(6):
+            ang = f*0.03 + i*1.047
+            cv.create_line(cx, sig_y, cx+math.cos(ang)*sr, sig_y+math.sin(ang)*12,
+                           fill="#311B92", width=1)
+
+        # ① 巨大な禍々しいオーラ（多重リング＋脈動）
+        pulse = 14 + math.sin(f*0.16)*9
+        for rr, col, wd in [(60+pulse, "#1A0033", 2), (52+pulse, "#311B92", 2),
+                            (44+pulse, "#4A148C", 3), (34+pulse, "#7B1FA2", 4),
+                            (26+pulse, "#9C27B0", 2)]:
+            cv.create_oval(cx-rr, cy-rr*0.92, cx+rr, cy+rr*0.92, outline=col, width=wd)
+
+        # ② 取り巻く黒紫の鬼火（多数・揺らめき）
+        for i in range(14):
+            ang = f*0.04 + i*0.45
+            rad = 44 + math.sin(f*0.1 + i)*7
+            fx = cx + math.cos(ang)*rad
+            fy = cy + math.sin(ang)*rad*0.85
+            fl = 11 + (i % 3)*4
+            cv.create_polygon(fx, fy-fl, fx-6, fy+6, fx+6, fy+6,
+                              fill=["#7B1FA2","#9C27B0","#4A148C","#6A1B9A"][i % 4], outline="")
+        # 舞い上がる残り火（ランダムなちらつき）
+        for _ in range(6):
+            ex = cx + random.uniform(-w*0.5, w*0.5)
+            ey = cy + random.uniform(-h*0.4, h*0.5)
+            es = random.uniform(2, 5)
+            cv.create_oval(ex-es, ey-es, ex+es, ey+es,
+                           fill=random.choice(["#CE93D8","#E1BEE7","#9C27B0"]), outline="")
+        # 立ち昇る黒紫の炎
+        for i in range(7):
+            fx = cx - 36 + i*12 + math.sin(f*0.2 + i)*4
+            cv.create_polygon(fx, by+h+8, fx-7, by+h-10, fx+7, by+h-10,
+                              fill=["#4A148C","#7B1FA2","#311B92"][i % 3], outline="")
+
+        # ③ ぼろぼろの影のマント（胴の後ろに大きく広がる）
+        cv.create_polygon(cx-6, by+8, x+w+10, by+24, x+w-4, by+h+18,
+                          cx+6, by+h+6, x-2, by+h+18, x-14, by+24,
+                          fill="#0A0A0A", outline="#311B92", width=1)
+
+        # ④ 巨大な裂けた翼（二段の鋭い羽根・羽ばたき）
+        flap = math.sin(f*0.2)*16
+        # 右翼
+        cv.create_polygon(cx, cy-12, x+w+44, by-14-flap, x+w+34, by+8,
+                          x+w+46, by+18, x+w+28, by+24, x+w+40, by+34,
+                          x+w+18, by+34, cx+12, cy+14,
+                          fill="#0D0D0D", outline="#7B1FA2", width=2)
+        # 左翼
+        cv.create_polygon(cx, cy-12, x-44, by-14-flap, x-34, by+8,
+                          x-46, by+18, x-28, by+24, x-40, by+34,
+                          x-18, by+34, cx-12, cy+14,
+                          fill="#0D0D0D", outline="#7B1FA2", width=2)
+
+        # ⑤ 胴体（黒・縁に紫の燐光）＋肋骨状の骸骨模様
+        cv.create_oval(x+18, by+14, x+w-18, by+h, fill="#141414", outline="#7B1FA2", width=2)
+        for ry in range(3):
+            yy = by + 26 + ry*9
+            cv.create_line(cx-12, yy, cx+12, yy, fill="#4A148C", width=2)
+        # 胸の燐光紋（逆三角の魔印）
+        cv.create_polygon(cx, by+22, cx-9, by+36, cx, by+46, cx+9, by+36,
+                          fill="#7B1FA2", outline="#CE93D8")
+        # 鉤爪の脚
+        for lx in (cx-12, cx+12):
+            cv.create_line(lx, by+h-4, lx-3, by+h+12, fill="#263238", width=3)
+            cv.create_line(lx-3, by+h+12, lx-8, by+h+18, fill="#263238", width=2)
+            cv.create_line(lx-3, by+h+12, lx+2, by+h+18, fill="#263238", width=2)
+        # 裂けた尾羽
+        for tdx in (-12, 0, 12):
+            cv.create_polygon(cx+tdx, by+h-4, cx+tdx-5, by+h+20, cx+tdx+5, by+h+20,
+                              fill="#0D0D0D", outline="#4A148C")
+
+        # ⑥ 頭部
+        hx0 = x + 16
+        cv.create_oval(hx0, by+2, hx0+30, by+32, fill="#141414", outline="#7B1FA2", width=2)
+        # 鋭く長い角（6本・王冠状）
+        horns = [(hx0+2, by+6, hx0-6, by-20, hx0+10),
+                 (hx0+9, by+2, hx0+6, by-26, hx0+16),
+                 (hx0+16, by, hx0+18, by-30, hx0+23),
+                 (hx0+23, by+2, hx0+28, by-26, hx0+28),
+                 (hx0+29, by+6, hx0+38, by-18, hx0+33)]
+        for a, b, c, d, e in horns:
+            cv.create_polygon(a, b, c, d, e, b+2, fill="#1A1A1A", outline="#9C27B0", width=1)
+        # 開いた牙の口（あぎと）
+        cv.create_polygon(hx0+2, by+18, hx0-16, by+20, hx0-4, by+30, hx0+8, by+28,
+                          fill="#1A0000", outline="#000")
+        for tx in (hx0-12, hx0-6, hx0, hx0+4):
+            cv.create_polygon(tx, by+20, tx+2, by+26, tx+4, by+20, fill="#FFEBEE", outline="")
+        for tx in (hx0-9, hx0-3, hx0+2):
+            cv.create_polygon(tx, by+29, tx+2, by+23, tx+4, by+29, fill="#FFEBEE", outline="")
+
+        # ⑦ 巨大な赤い光る目（グロー＋瞳）＋額の第三の目
+        eye_glow = "#FF5252" if (f//6) % 2 == 0 else "#FF1744"
+        for ex in (hx0+6, hx0+19):
+            cv.create_oval(ex-3, by+7, ex+11, by+21, fill="#3E0000", outline="")
+            cv.create_oval(ex, by+9, ex+9, by+19, fill=eye_glow, outline="#FFCDD2", width=2)
+            cv.create_oval(ex+3, by+12, ex+6, by+16, fill="#FFF59D", outline="")
+        # 怒りの眉
+        cv.create_line(hx0+2, by+4, hx0+13, by+9, fill="#9C27B0", width=3)
+        cv.create_line(hx0+30, by+4, hx0+19, by+9, fill="#9C27B0", width=3)
+        # 第三の目（額）
+        teye = "#FFEA00" if (f//8) % 2 == 0 else "#FF6D00"
+        cv.create_polygon(hx0+13, by-2, hx0+9, by+4, hx0+13, by+8, hx0+17, by+4,
+                          fill=teye, outline="#000")
+        cv.create_oval(hx0+12, by+2, hx0+14, by+5, fill="#000", outline="")
+
+        # ⑧ 被弾フラッシュ
+        if self.akuryo_hit_flash > 0:
+            cv.create_oval(cx-62, cy-56, cx+62, cy+56, outline="#FFFFFF", width=5)
+            cv.create_oval(cx-52, cy-46, cx+52, cy+46, outline="#E1BEE7", width=3)
+
+        # ⑨ HPゲージ＋名札
+        for i in range(max_hp):
+            pc = "#FF1744" if i < hp else "#424242"
+            cv.create_oval(cx-15+i*18, by-30, cx-1+i*18, by-16, fill=pc, outline="#FFF59D", width=1)
+        cv.create_text(cx, by-42, text="☠ 悪 霊 鴉 ☠", fill="#CE93D8",
+                       font=("Helvetica", self._fs(12), "bold"))
 
     def draw_character(self, x, y, stage, frame, is_jumping,
                        space_pressed, current_jump_speed, has_shield,
@@ -876,6 +1377,14 @@ class PiyokoGame:
             self.canvas.create_line(x+36,y+54+leg_o2,x+30,y+60+leg_o2,fill="#4E342E",width=2,tags=tag)
             self.canvas.create_line(x+36,y+54+leg_o2,x+36,y+62+leg_o2,fill="#4E342E",width=2,tags=tag)
             self.canvas.create_line(x+36,y+54+leg_o2,x+42,y+60+leg_o2,fill="#4E342E",width=2,tags=tag)
+            # 鋭いカギ爪（黄色いフック）
+            for cx_, cy_ in [(x+2,y+60+leg_o1),(x+8,y+62+leg_o1),(x+14,y+60+leg_o1),
+                             (x+30,y+60+leg_o2),(x+36,y+62+leg_o2),(x+42,y+60+leg_o2)]:
+                self.canvas.create_line(cx_,cy_,cx_-2,cy_+5,cx_+1,cy_+6,fill="#FFB300",width=2,tags=tag)
+            # 鋭い眼光（鋭角の眉＋ハイライト）
+            self.canvas.create_line(x+8,y+1,x+22,y-2,fill="#2E1B12",width=2,tags=tag)
+            self.canvas.create_line(x+22,y-2,x+24,y+2,fill="#2E1B12",width=2,tags=tag)
+            self.canvas.create_oval(x+12,y+3,x+14.5,y+5.5,fill="#FFFFFF",outline="",tags=tag)
             if not is_background:
                 cw = (self.eagle_charge / self.eagle_charge_max) * 44
                 self.canvas.create_rectangle(x,y-16,x+44,y-12,fill="#1A0800",outline="#E65100",width=1)
@@ -911,8 +1420,11 @@ class PiyokoGame:
                 self.canvas.create_arc(x+6,y+20+si*7,x+38,y+30+si*7,start=0,extent=180,
                                        style="arc",outline="#CFD8DC",width=1,tags=tag)
             self.canvas.create_oval(x+6,y-12,x+38,y+16,fill="#ECEFF1",outline="#B0BEC5",width=1,tags=tag)
-            self.canvas.create_polygon(x+8,y-8,x+4,y-28,x+16,y-6,fill="#B0BEC5",tags=tag)
-            self.canvas.create_polygon(x+36,y-8,x+40,y-28,x+28,y-6,fill="#B0BEC5",tags=tag)
+            # 短く丸い羽角（🦉絵文字風・白っぽい）
+            self.canvas.create_polygon(x+5,y+0,x+11,y-15,x+21,y-1,
+                                       fill="#ECEFF1",outline="#B0BEC5",width=1,smooth=True,tags=tag)
+            self.canvas.create_polygon(x+23,y-1,x+33,y-15,x+39,y+0,
+                                       fill="#ECEFF1",outline="#B0BEC5",width=1,smooth=True,tags=tag)
             eye_r = 8+eye_pulse
             self.canvas.create_oval(x+9,y-9,x+9+eye_r*2,y-9+eye_r*2,fill="#FFD54F",outline="#E65100",width=2,tags=tag)
             self.canvas.create_oval(x+26,y-9,x+26+eye_r*2,y-9+eye_r*2,fill="#FFD54F",outline="#E65100",width=2,tags=tag)
@@ -1322,18 +1834,22 @@ class PiyokoGame:
                                         text=self._evolve_description(self.evolve_stage),
                                         fill="#FFFFFF", font=("Helvetica", self._fs(13)))
 
-            # アイテム（クローバー）
+            # アイテム（クローバー＋追加5種）
             for item in self.items:
-                ix, iy = item[0], item[1]
-                self.canvas.create_oval(ix,    iy,    ix+10, iy+10, fill="#4CAF50", outline="")
-                self.canvas.create_oval(ix+10, iy,    ix+20, iy+10, fill="#4CAF50", outline="")
-                self.canvas.create_oval(ix,    iy+10, ix+10, iy+20, fill="#4CAF50", outline="")
-                self.canvas.create_oval(ix+10, iy+10, ix+20, iy+20, fill="#4CAF50", outline="")
+                self._draw_item(item)
 
             for p in self.eagle_wind_particles:
                 px, py, ps = p[0], p[1], p[2]
                 if ps > 0:
                     self.canvas.create_oval(px-ps//2, py-ps//2, px+ps//2, py+ps//2, fill=p[6], outline="")
+
+            for ftr in self.eagle_feathers:
+                fx, fy, fa = ftr[0], ftr[1], ftr[4]
+                dx, dy = math.cos(fa)*4, math.sin(fa)*7
+                self.canvas.create_polygon(fx-dx, fy-dy, fx-dy*0.4, fy+dx*0.4,
+                                           fx+dx, fy+dy, fx+dy*0.4, fy-dx*0.4,
+                                           fill=ftr[5], outline="#2E1B12", smooth=True)
+                self.canvas.create_line(fx-dx, fy-dy, fx+dx, fy+dy, fill="#2E1B12", width=1)
 
             for p in self.flame_particles:
                 px, py, ps = p[0], p[1], p[2]
@@ -1355,13 +1871,27 @@ class PiyokoGame:
                 if (self.frame_count // 3) % 2 == 0:
                     self.canvas.create_rectangle(0, 0, WIDTH, HEIGHT, fill="", outline="#00E5FF", width=4)
 
-            # 障害物
+            # 障害物（敵キャラ）
+            charm_on = (cs == 7 and self.owl_charm_timer > 0)
             for obs in self.obstacles:
                 invisible = (len(obs) > 6 and obs[6] is True)
-                fill_col    = "#90CAF9" if invisible else "#FF5252"
-                outline_col = "#42A5F5" if invisible else "#D32F2F"
-                self.canvas.create_oval(obs[0], obs[1], obs[0]+obs[3], obs[1]+obs[4],
-                                        fill=fill_col, outline=outline_col, width=2)
+                # 幻惑時：敵が幽霊色になって流れるトレイル（夜の狩人）
+                if charm_on and not invisible and obs[2] != "akuryo":
+                    for k in range(3, 0, -1):
+                        gx = obs[0] + k*9
+                        gcol = ["#7C4DFF","#B388FF","#E1BEE7"][k-1]
+                        self.canvas.create_oval(gx, obs[1]+2, gx+obs[3], obs[1]+obs[4]+2,
+                                                outline=gcol, width=1)
+                if invisible:
+                    # フクロウの墨で見えにくくなった敵は淡い青シルエット
+                    self.canvas.create_oval(obs[0], obs[1], obs[0]+obs[3], obs[1]+obs[4],
+                                            fill="#90CAF9", outline="#42A5F5", width=2)
+                else:
+                    self._draw_enemy(obs)
+                    if charm_on and obs[2] != "akuryo":
+                        # 幽霊色の縁取り
+                        self.canvas.create_oval(obs[0]-2, obs[1]-2, obs[0]+obs[3]+2, obs[1]+obs[4]+2,
+                                                outline="#7C4DFF", width=2)
 
             if cs == 7 and self.owl_warning_obs is not None and self.owl_predict_timer < 10:
                 wo = self.owl_warning_obs
@@ -1392,6 +1922,14 @@ class PiyokoGame:
                 for ti in range(5):
                     ty = self.dino_y - ti*12
                     self.canvas.create_oval(self.dino_x+10, ty, self.dino_x+34, ty+10, outline="#FFCC02", width=1)
+                # 金色の集中線（狩りの鋭さ）
+                gcx = self.dino_x + self.dino_w//2
+                gcy = self.dino_y + self.dino_h//2
+                for li in range(12):
+                    ang = li*(math.pi*2/12) + self.frame_count*0.12
+                    self.canvas.create_line(gcx+math.cos(ang)*78, gcy+math.sin(ang)*78,
+                                            gcx+math.cos(ang)*44, gcy+math.sin(ang)*44,
+                                            fill="#FFD54F", width=2)
 
             if cs == 6 and self.eagle_impact_timer > 0:
                 elapsed = 25 - self.eagle_impact_timer; r = elapsed*8
@@ -1401,7 +1939,7 @@ class PiyokoGame:
 
             if self.flame_effect_timer > 0:
                 fx1,fy1 = self.dino_x+self.dino_w, self.dino_y+self.dino_h//2
-                fx2,fy2 = self.flame_target_x, 310
+                fx2,fy2 = self.flame_target_x, self.flame_target_y
                 alpha = self.flame_effect_timer/20
                 bw = max(2, int(10*alpha))
                 mfx = (fx1+fx2)//2
@@ -1432,6 +1970,22 @@ class PiyokoGame:
                 self.canvas.create_text(WIDTH//2, 150, text=txt,
                                         fill="#FFEA00", font=("Helvetica", self._fs(20), "bold"))
 
+            # 悪霊鴉撃破の画面フラッシュ
+            if self.boss_defeat_flash > 0:
+                self.canvas.create_rectangle(0, 0, WIDTH, HEIGHT, fill="",
+                                             outline="#FFFFFF", width=int(self.boss_defeat_flash))
+                if self.boss_defeat_flash > 18:
+                    self.canvas.create_text(WIDTH//2, 150, text="☠ 悪霊鴉 撃破！ ☠",
+                                            fill="#FF1744", font=("Helvetica", self._fs(24), "bold"))
+
+            # フローティング加点・撃破表示
+            for pp in self.popups:
+                px, py, ptxt, pcol, plife = pp
+                if ptxt:
+                    fsz = 15 if "撃破" in ptxt else 13
+                    self.canvas.create_text(px, py, text=ptxt, fill=pcol,
+                                            font=("Helvetica", self._fs(fsz), "bold"))
+
             # HUD
             tc = "#FFFFFF" if (s >= 50 or cs == 9) else "#535353"
             self.canvas.create_text(700, 20, text=f"SCORE: {s}",
@@ -1441,6 +1995,18 @@ class PiyokoGame:
             self.canvas.create_text(WIDTH//2, 20,
                                     text=f"【{self.get_stage_name(cs)}】",
                                     fill=tc, font=("Arial", self._fs(13), "bold"))
+
+            # アイテムバフのインジケーター
+            buff_y = 44
+            if self.item_invincible > 0:
+                self.canvas.create_text(700, buff_y, anchor="e",
+                    text=f"🪶 無敵 {self.item_invincible//60 + 1}s",
+                    fill="#FFD700", font=("Helvetica", self._fs(12), "bold"))
+                buff_y += 20
+            if self.jump_boost_timer > 0:
+                self.canvas.create_text(700, buff_y, anchor="e",
+                    text=f"💧 ジャンプ+1 {self.jump_boost_timer//60 + 1}s",
+                    fill="#4FC3F7", font=("Helvetica", self._fs(12), "bold"))
 
             # ミッションパネル
             self._draw_missions(tc)
@@ -1497,22 +2063,22 @@ class PiyokoGame:
             self.canvas.create_text(WIDTH//2, 58, text="📖 遊び方解説 📖",
                                     fill="#00bcd4", font=("Helvetica", self._fs(17), "bold"))
             guide = [
-                ("たまご〜にわとり", "1回ジャンプのみ"),
-                ("鷲（スコア25〜）", "2段ジャンプ ＋ ↓キーで急降下→着地衝撃！"),
-                ("鷲",               "チャージで全障害物を薙ぎ倒す一撃"),
-                ("フクロウ（30〜）", "危険予知＋スローモーション＋幻惑Uターン"),
-                ("雷鳥（40〜）",     "3段ジャンプ ＋ 電撃で障害物破壊"),
-                ("不死鳥（45〜）",   "炎ビーム ＋ 2回まで復活"),
-                ("クローバー",       "取るとスコア+3・ミッション達成に使う"),
+                ("たまご〜にわとり", "1回ジャンプ／鷲25〜2段・雷鳥40〜3段ジャンプ"),
+                ("不死鳥（45〜）",   "炎ビーム＋2回復活。悪霊鴉は炎2発で撃破！"),
+                ("障害物",           "岩は全段階に出現。進化で敵も変化（ヘビ・タヌキ・闘鶏など）"),
+                ("飛ぶ敵",           "カラス・猛禽はジャンプし過ぎると当たる！"),
+                ("クローバー/どんぐり", "スコア+3 / +5。黄金クローバーは+10"),
+                ("虫",               "スコア+2"),
+                ("金の羽根🪶",        "一定時間 無敵（敵を蹴散らす）"),
+                ("水滴💧",           "一定時間 段階ジャンプ+1段"),
                 ("ミッション",       "毎プレイ3つのお題を達成しよう！"),
-                ("難易度切替",       "タイトルで 難易度：〇〇 を選択して決定"),
-                ("スキン切替",       "タイトルで スキン：〇〇 を選択して決定"),
+                ("難易度／スキン",    "タイトルで選択して決定"),
             ]
             for i, (title, desc) in enumerate(guide):
-                self.canvas.create_text(100, 95+i*25, text=f"【{title}】",
+                self.canvas.create_text(100, 95+i*26, text=f"【{title}】",
                                         anchor="w", fill="#00838F",
                                         font=("Helvetica", self._fs(9), "bold"))
-                self.canvas.create_text(280, 95+i*25, text=desc,
+                self.canvas.create_text(300, 95+i*26, text=desc,
                                         anchor="w", font=("Helvetica", self._fs(9)))
             self.canvas.create_text(WIDTH//2, 360, text="【 B 】キーで戻る",
                                     font=("Helvetica", self._fs(12), "bold"))
