@@ -953,8 +953,8 @@ function drawPlaying(){
   // 障害物
   for(const obs of obstacles) drawObstacle(obs);
 
-  // プレイヤー
-  const bounce=jumping?0:Math.sin(frame*0.3)*2;
+  // プレイヤー（たまご状態は上下動なしで滑らかにスライド）
+  const bounce=(jumping||cs===0)?0:Math.sin(frame*0.3)*2;
   drawChar(px,py+bounce,cs,frame,skin);
 
   // 進化演出
