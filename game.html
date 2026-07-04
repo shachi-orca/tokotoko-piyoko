@@ -458,6 +458,50 @@ function ellipse(cx,cy,rx,ry){
   ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2);
 }
 
+// tkinter版 _blade の移植：付け根(sx,sy)から伸びるしなやかな炎/葉ブレード
+function blade(sx,sy,ang,length,width,fill,outline,bow){
+  bow=bow||0;
+  const tx=sx+Math.cos(ang)*length, ty=sy+Math.sin(ang)*length;
+  const pax=Math.cos(ang+Math.PI/2), pay=Math.sin(ang+Math.PI/2);
+  const px=pax*width, py=pay*width;
+  const mx=sx+Math.cos(ang)*length*0.5+pax*bow;
+  const my=sy+Math.sin(ang)*length*0.5+pay*bow;
+  ctx.beginPath();
+  ctx.moveTo(sx+px,sy+py);
+  ctx.quadraticCurveTo(mx+px*0.45,my+py*0.45,tx,ty);
+  ctx.quadraticCurveTo(mx-px*0.45,my-py*0.45,sx-px,sy-py);
+  ctx.closePath();
+  ctx.fillStyle=fill; ctx.fill();
+  if(outline){ ctx.strokeStyle=outline; ctx.lineWidth=1; ctx.stroke(); }
+}
+const RAD=Math.PI/180;
+
+// 雷鳥パレット（通常＝青 / フルチャージ＝金）
+const THUNDER_BLUE={wd:'#0D47A1',wm:'#1E88E5',wl:'#64B5F6',body:'#0A2472',belly:'#E1F5FE',edge:'#00E5FF',glow:'#7FDBFF',elec:'#FFF200',rim:'#05173A',core:'#1565C0',head:'#1565C0'};
+const THUNDER_GOLD={wd:'#FF8C00',wm:'#FFD700',wl:'#FFF8DC',body:'#FFC400',belly:'#FFFDE7',edge:'#FFFFFF',glow:'#FFE57F',elec:'#FFFFFF',rim:'#9A4D00',core:'#FF8C00',head:'#FFD700'};
+
+// tkinter版 _zigbolt：複数折れのギザギザ稲妻（発光＋芯の二重）
+function zigbolt(x1,y1,x2,y2,glow,core,seed,segs,jag){
+  seed=seed||0; segs=segs||4; jag=jag||5;
+  const pts=[[x1,y1]];
+  for(let i=1;i<segs;i++){
+    const t=i/segs, px=x1+(x2-x1)*t, py=y1+(y2-y1)*t;
+    const side=((seed+i)%2===0)?1:-1;
+    const off=jag*side*(0.6+0.4*Math.sin(seed+i*1.7));
+    let nx=-(y2-y1), ny=(x2-x1); const nlen=Math.hypot(nx,ny)||1;
+    pts.push([px+nx/nlen*off, py+ny/nlen*off]);
+  }
+  pts.push([x2,y2]);
+  const line=(col,w)=>{ ctx.strokeStyle=col; ctx.lineWidth=w; ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]); for(let k=1;k<pts.length;k++)ctx.lineTo(pts[k][0],pts[k][1]); ctx.stroke(); };
+  line(glow,5); line(core,2);
+}
+// tkinter版 _glowbolt：発光(太)＋芯(細)の二重稲妻（1回折れ）
+function glowbolt(x1,y1,x2,y2,glow,core){
+  const mx=(x1+x2)/2+(y2-y1)*0.12, my=(y1+y2)/2+(x1-x2)*0.12;
+  const line=(col,w)=>{ ctx.strokeStyle=col; ctx.lineWidth=w; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(mx,my); ctx.lineTo(x2,y2); ctx.stroke(); };
+  line(glow,5); line(core,2);
+}
+
 function drawLeg(x1,y1,x2,y2,col){
   ctx.strokeStyle=col; ctx.lineWidth=2.5;
   ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
@@ -522,200 +566,260 @@ function drawEagle(x,y,wb,bc,ac,ec,fr){
   ctx.beginPath(); ctx.arc(x+15,y+7,2.5,0,Math.PI*2); ctx.fill();
   ctx.fillStyle='#fff';
   ctx.beginPath(); ctx.arc(x+14,y+6,1,0,Math.PI*2); ctx.fill();
+  // 脚（3本指）
+  const lo=Math.floor(fr/6)%2, lo1=(1-lo)*4, lo2=lo*4;
+  const seg=(x1,y1,x2,y2,col,w)=>{ ctx.strokeStyle=col; ctx.lineWidth=w; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); };
+  seg(x+12,y+44,x+8,y+54+lo1,'#5D4037',3);
+  seg(x+8,y+54+lo1,x+2,y+60+lo1,'#4E342E',2);
+  seg(x+8,y+54+lo1,x+8,y+62+lo1,'#4E342E',2);
+  seg(x+8,y+54+lo1,x+14,y+60+lo1,'#4E342E',2);
+  seg(x+32,y+44,x+36,y+54+lo2,'#5D4037',3);
+  seg(x+36,y+54+lo2,x+30,y+60+lo2,'#4E342E',2);
+  seg(x+36,y+54+lo2,x+36,y+62+lo2,'#4E342E',2);
+  seg(x+36,y+54+lo2,x+42,y+60+lo2,'#4E342E',2);
+  // 鋭いカギ爪（黄色いフック）
+  [[x+2,y+60+lo1],[x+8,y+62+lo1],[x+14,y+60+lo1],[x+30,y+60+lo2],[x+36,y+62+lo2],[x+42,y+60+lo2]].forEach(([cx_,cy_])=>{
+    ctx.strokeStyle='#FFB300'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(cx_,cy_); ctx.lineTo(cx_-2,cy_+5); ctx.lineTo(cx_+1,cy_+6); ctx.stroke();
+  });
+  // 鋭い眼光（鋭角の眉＋ハイライト）
+  seg(x+8,y+1,x+22,y-2,'#2E1B12',2);
+  seg(x+22,y-2,x+24,y+2,'#2E1B12',2);
+  ctx.fillStyle='#fff'; ellipse(x+13.25,y+4.25,1.25,1.25); ctx.fill();
 }
 
 function drawOwl(x,y,fr,bc,ac,ec,lo){
-  const ear=6;
-  // 耳
-  ctx.fillStyle=bc;
-  ctx.beginPath(); ctx.moveTo(x+4,y); ctx.lineTo(x,y-ear); ctx.lineTo(x+10,y); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(x+34,y); ctx.lineTo(x+38,y-ear); ctx.lineTo(x+28,y); ctx.fill();
-  // ボディ
-  ctx.fillStyle=bc; ctx.strokeStyle=ac; ctx.lineWidth=1.5;
-  ellipse(x+20,y+22,22,24); ctx.fill(); ctx.stroke();
-  // 胸
-  ctx.fillStyle='#F5F5F5'; ellipse(x+20,y+26,12,14); ctx.fill();
-  // 羽パターン
-  ctx.fillStyle=darken(bc,0.8);
-  for(let i=0;i<3;i++){
-    ctx.beginPath();
-    ctx.arc(x+8+i*8,y+18,5,0,Math.PI); ctx.fill();
-  }
-  // 大きな目
-  ctx.fillStyle='#FFD600'; ellipse(x+12,y+14,7,8); ctx.fill();
-  ctx.fillStyle='#FFD600'; ellipse(x+28,y+14,7,8); ctx.fill();
-  ctx.fillStyle='#1a1a1a'; ellipse(x+12,y+14,4,5); ctx.fill();
-  ctx.fillStyle='#1a1a1a'; ellipse(x+28,y+14,4,5); ctx.fill();
-  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(x+10,y+12,1.5,0,Math.PI*2); ctx.fill();
-  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(x+26,y+12,1.5,0,Math.PI*2); ctx.fill();
+  // tkinter版「フクロウ（夜の狩人・丸い耳）」の忠実移植（灰白パレット）
+  const eye_pulse=Math.round(Math.sin(fr*0.1)*2);
+  const wb=Math.sin(fr*0.14)*5;
+  // 左翼
+  ctx.fillStyle='#ECEFF1'; ctx.strokeStyle='#CFD8DC'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(x+4,y+22); ctx.lineTo(x-40,y+5+wb); ctx.lineTo(x-55,y+28+wb); ctx.lineTo(x-30,y+44); ctx.lineTo(x+2,y+40); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#B0BEC5'; ctx.beginPath(); ctx.moveTo(x+4,y+22); ctx.lineTo(x-24,y+8+wb); ctx.lineTo(x-36,y+24+wb); ctx.lineTo(x-18,y+40); ctx.closePath(); ctx.fill();
+  // 右翼
+  ctx.fillStyle='#ECEFF1'; ctx.strokeStyle='#CFD8DC'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(x+40,y+22); ctx.lineTo(x+84,y+5-wb); ctx.lineTo(x+99,y+28-wb); ctx.lineTo(x+74,y+44); ctx.lineTo(x+42,y+40); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#B0BEC5'; ctx.beginPath(); ctx.moveTo(x+40,y+22); ctx.lineTo(x+68,y+8-wb); ctx.lineTo(x+80,y+24-wb); ctx.lineTo(x+62,y+40); ctx.closePath(); ctx.fill();
+  // 顔（本体）
+  ctx.fillStyle='#ECEFF1'; ctx.strokeStyle='#B0BEC5'; ctx.lineWidth=2; ellipse(x+22,y+22,22,22); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#F5F5F5'; ellipse(x+22,y+22,19,19); ctx.fill();
+  // 腹の弧模様
+  ctx.strokeStyle='#CFD8DC'; ctx.lineWidth=1;
+  for(let si=0;si<3;si++){ ctx.beginPath(); ctx.ellipse(x+22,y+25+si*7,16,5,0,Math.PI,2*Math.PI); ctx.stroke(); }
+  // 額
+  ctx.fillStyle='#ECEFF1'; ctx.strokeStyle='#B0BEC5'; ctx.lineWidth=1; ellipse(x+22,y+2,16,14); ctx.fill(); ctx.stroke();
+  // 短く丸い羽角（🦉絵文字風）
+  ctx.fillStyle='#ECEFF1'; ctx.strokeStyle='#B0BEC5'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(x+5,y+0); ctx.quadraticCurveTo(x+11,y-15,x+21,y-1); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x+23,y-1); ctx.quadraticCurveTo(x+33,y-15,x+39,y+0); ctx.closePath(); ctx.fill(); ctx.stroke();
+  // 大きな目（黄）＋瞳
+  const eye_r=8+eye_pulse;
+  ctx.fillStyle='#FFD54F'; ctx.strokeStyle='#E65100'; ctx.lineWidth=2;
+  ellipse(x+9+eye_r,y-9+eye_r,eye_r,eye_r); ctx.fill(); ctx.stroke();
+  ellipse(x+26+eye_r,y-9+eye_r,eye_r,eye_r); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#1A237E'; ellipse(x+17,y-1,4,4); ctx.fill(); ellipse(x+34,y-1,4,4); ctx.fill();
+  ctx.fillStyle='#FFFFFF'; ellipse(x+14.5,y-3.5,1.5,1.5); ctx.fill(); ellipse(x+31.5,y-3.5,1.5,1.5); ctx.fill();
   // くちばし
-  ctx.fillStyle='#FF8F00';
-  ctx.beginPath(); ctx.moveTo(x+17,y+19); ctx.lineTo(x+23,y+19); ctx.lineTo(x+20,y+23); ctx.fill();
+  ctx.fillStyle='#FF8F00'; ctx.beginPath(); ctx.moveTo(x+19,y+2); ctx.lineTo(x+22,y+7); ctx.lineTo(x+25,y+2); ctx.closePath(); ctx.fill();
   // 脚
-  drawLeg(x+14,y+44,x+14,y+52+lo*4,ac);
-  drawLeg(x+26,y+44,x+26,y+52+(1-lo)*4,ac);
+  const lo1=(1-lo)*4, lo2=lo*4;
+  ctx.strokeStyle='#CFD8DC'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(x+14,y+42); ctx.lineTo(x+12,y+52+lo1); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x+30,y+42); ctx.lineTo(x+32,y+52+lo2); ctx.stroke();
 }
 
 function drawRainbow(x,y,fr,lo){
-  const colors=['#FF5252','#FF9800','#FFEB3B','#4CAF50','#2196F3','#9C27B0'];
-  const t=fr*0.05;
-  for(let i=0;i<6;i++){
-    const angle=t+i*Math.PI/3;
-    const wx=x+22+Math.cos(angle)*28;
-    const wy=y+20+Math.sin(angle)*14;
-    ctx.fillStyle=colors[i];
-    ctx.globalAlpha=0.7;
-    ellipse(wx,wy,8,5); ctx.fill();
-  }
-  ctx.globalAlpha=1;
-  // ボディ（虹色グラデ）
-  const grad=ctx.createLinearGradient(x,y,x+44,y+44);
-  for(let i=0;i<colors.length;i++) grad.addColorStop(i/5,colors[i]);
-  ctx.fillStyle=grad;
-  ellipse(x+22,y+22,22,22); ctx.fill();
+  // tkinter版「七色鳥」の忠実移植
+  const rc=['#FF1744','#FF9100','#FFEA00','#00E676','#00B0FF','#651FFF','#D500F9'];
+  const wingColor=rc[Math.floor(fr/4)%rc.length];
+  // 尾羽（3枚）
+  ctx.fillStyle='#FF4081'; ctx.beginPath(); ctx.moveTo(x-12,y+20); ctx.lineTo(x-2,y+10); ctx.lineTo(x-2,y+25); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#00E5FF'; ctx.beginPath(); ctx.moveTo(x-16,y+26); ctx.lineTo(x-2,y+18); ctx.lineTo(x-2,y+32); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#AA00FF'; ctx.beginPath(); ctx.moveTo(x-10,y+34); ctx.lineTo(x-2,y+26); ctx.lineTo(x-2,y+38); ctx.closePath(); ctx.fill();
+  // 脚
+  ctx.strokeStyle='#FF9100'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.moveTo(x+15,y+40); ctx.lineTo(x+15,y+48+lo*4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x+28,y+40); ctx.lineTo(x+28,y+48+(1-lo)*4); ctx.stroke();
+  // 胴（緑）
+  ctx.fillStyle='#00E676'; ctx.strokeStyle='#004D40'; ctx.lineWidth=2; ellipse(x+23,y+23,23,23); ctx.fill(); ctx.stroke();
+  // 冠（2粒）
+  ctx.fillStyle='#E040FB'; ellipse(x+24,y-2,4,4); ctx.fill();
+  ctx.fillStyle='#FF4081'; ellipse(x+31,y,3,4); ctx.fill();
+  // 翼（フレームで七色に変化）
+  ctx.fillStyle=wingColor; ctx.strokeStyle='#FFFFFF'; ctx.lineWidth=1; ellipse(x+15,y+23,11,11); ctx.fill(); ctx.stroke();
   // 目
-  ctx.fillStyle='#fff'; ellipse(x+28,y+14,5,5); ctx.fill();
-  ctx.fillStyle='#1a1a1a'; ellipse(x+28,y+14,3,3); ctx.fill();
-  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(x+27,y+13,1,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#000000'; ellipse(x+34.5,y+14.5,2.5,2.5); ctx.fill();
   // くちばし
-  ctx.fillStyle='#FF8F00';
-  ctx.beginPath(); ctx.moveTo(x+33,y+16); ctx.lineTo(x+40,y+20); ctx.lineTo(x+33,y+24); ctx.fill();
-  drawLeg(x+14,y+40,x+14,y+48+lo*4,'#FF9800');
-  drawLeg(x+26,y+40,x+26,y+48+(1-lo)*4,'#FF9800');
+  ctx.fillStyle='#FFEA00'; ctx.beginPath(); ctx.moveTo(x+42,y+14); ctx.lineTo(x+50,y+20); ctx.lineTo(x+42,y+24); ctx.closePath(); ctx.fill();
 }
 
 function drawThunder(x,y,fr,lo){
-  const blink=(Math.floor(fr/5)%2===0);
-  const wc=blink?'#FFD600':'#1565C0';
-  const bc2=blink?'#FFC107':'#0D47A1';
-  const ec2='#00E5FF';
-  const wb=Math.sin(fr*0.18)*12;
-  // オーラ
-  ctx.strokeStyle='#00E5FF'; ctx.lineWidth=2; ctx.globalAlpha=0.4;
-  for(let i=0;i<3;i++){
-    ellipse(x+22,y+23,28+i*8,28+i*8); ctx.stroke();
+  // tkinter版「雷鳥（案B：横向きダッシュ）」の忠実移植（通常＝青パレット）
+  const cx=x+23;
+  const wb=Math.sin(fr*0.18);
+  const P=THUNDER_BLUE;
+  const flick=(Math.floor(fr/3)%2===0);
+
+  // スピード稲妻（後方へ流れる帯電オーラ）
+  const reach=30;
+  const ys=[y+12,y+24,y+34];
+  for(let k=0;k<3;k++){
+    const yy=ys[k], x1=cx-6-k*2, col=flick?P.elec:P.glow;
+    if(k<2){ zigbolt(x1,yy,x1-reach,yy-4+k*3,'#7FDBFF','#FFF200',fr+k*3,4,5-k); }
+    else{ glowbolt(x1,yy,x1-reach,yy-4+k*3,P.glow,col); }
   }
-  ctx.globalAlpha=1;
-  // 尾羽（雷）
-  const tailColors=[wc,'#0D47A1',wc,'#0D47A1',wc];
-  for(let i=0;i<5;i++){
-    ctx.fillStyle=tailColors[i];
-    ctx.beginPath();
-    ctx.moveTo(x+12+i*6,y+44); ctx.lineTo(x+8+i*5,y+68); ctx.lineTo(x+16+i*5,y+68); ctx.fill();
+  // 奥の翼（体の後ろ・下後方へ）
+  blade(cx+2,y+22,150*RAD,44,8,P.rim,'',7);
+  blade(cx+2,y+22,158*RAD,36,6,P.wd,'',6);
+  // 胴（前傾ティアドロップ：頭=右上 / 尾=左下）
+  ctx.fillStyle=P.body; ctx.strokeStyle=P.edge; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(cx+12,y+2); ctx.lineTo(x+40,y+18); ctx.lineTo(cx+4,y+44);
+  ctx.lineTo(cx-8,y+52); ctx.lineTo(x+2,y+30); ctx.lineTo(cx+5,y+12); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle=P.belly; ctx.beginPath(); ctx.moveTo(cx+8,y+14); ctx.lineTo(cx-2,y+46); ctx.lineTo(x+12,y+30); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle=P.elec; ctx.lineWidth=2; ctx.beginPath();
+  ctx.moveTo(cx+6,y+12); ctx.lineTo(cx,y+26); ctx.lineTo(cx+5,y+30); ctx.lineTo(cx-1,y+44); ctx.stroke();
+  // 尾（二又の電撃が左下へ）
+  for(let ti=0;ti<2;ti++){
+    const a=(122+ti*16)*RAD;
+    blade(cx-6,y+46,a,38,5,[P.wm,P.wd][ti],P.rim,5);
+    const tx=(cx-6)+Math.cos(a)*38, ty2=(y+46)+Math.sin(a)*38;
+    ctx.fillStyle=P.elec; ctx.beginPath(); ctx.moveTo(tx,ty2); ctx.lineTo(tx-6,ty2+4); ctx.lineTo(tx-2,ty2+9); ctx.closePath(); ctx.fill();
   }
-  // 電撃模様
-  ctx.strokeStyle=ec2; ctx.lineWidth=2;
-  ctx.beginPath(); ctx.moveTo(x+18,y+46); ctx.lineTo(x+14,y+54); ctx.lineTo(x+20,y+50); ctx.lineTo(x+16,y+60); ctx.stroke();
-  // 翼
-  ctx.fillStyle=wc; ctx.strokeStyle='#05173A'; ctx.lineWidth=1;
-  ctx.beginPath();
-  ctx.moveTo(x+6,y+26); ctx.lineTo(x-72,y-10+wb); ctx.lineTo(x-88,y+14+wb);
-  ctx.lineTo(x-70,y+36+wb); ctx.lineTo(x-36,y+46); ctx.lineTo(x+4,y+42); ctx.fill(); ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(x+40,y+26); ctx.lineTo(x+118,y-10-wb); ctx.lineTo(x+134,y+14-wb);
-  ctx.lineTo(x+116,y+36-wb); ctx.lineTo(x+82,y+46); ctx.lineTo(x+42,y+42); ctx.fill(); ctx.stroke();
-  // ボディ
-  ctx.fillStyle=bc2; ctx.strokeStyle=ec2; ctx.lineWidth=2;
-  ctx.beginPath();
-  ctx.moveTo(x+8,y+2); ctx.lineTo(x+38,y+2); ctx.lineTo(x+46,y+22);
-  ctx.lineTo(x+44,y+46); ctx.lineTo(x+23,y+50); ctx.lineTo(x+2,y+46); ctx.lineTo(x,y+22);
-  ctx.closePath(); ctx.fill(); ctx.stroke();
-  // 胸の雷
-  ctx.fillStyle='#D0E8FF'; ctx.beginPath(); ctx.moveTo(x+23,y+10); ctx.lineTo(x+7,y+46); ctx.lineTo(x+39,y+46); ctx.fill();
-  ctx.fillStyle=ec2;
-  ctx.beginPath(); ctx.moveTo(x+21,y+20); ctx.lineTo(x+15,y+32); ctx.lineTo(x+22,y+27); ctx.lineTo(x+16,y+42); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(x+28,y+22); ctx.lineTo(x+22,y+32); ctx.lineTo(x+29,y+27); ctx.lineTo(x+23,y+42); ctx.fill();
-  // 頭
-  ctx.fillStyle=bc2; ctx.strokeStyle=ec2; ctx.lineWidth=1.5;
-  ctx.beginPath();
-  ctx.moveTo(x+12,y-4); ctx.lineTo(x+36,y-4); ctx.lineTo(x+40,y+14);
-  ctx.lineTo(x+28,y+20); ctx.lineTo(x+16,y+20); ctx.lineTo(x+6,y+14);
-  ctx.closePath(); ctx.fill(); ctx.stroke();
-  // 頭の雷マーク
-  ctx.fillStyle=ec2;
-  ctx.beginPath(); ctx.moveTo(x+24,y-4); ctx.lineTo(x+18,y-24); ctx.lineTo(x+24,y-16); ctx.lineTo(x+20,y-38); ctx.lineTo(x+28,y-22); ctx.lineTo(x+24,y-12); ctx.lineTo(x+30,y-4); ctx.fill();
-  // 目
-  ctx.fillStyle='#FF8F00'; ctx.strokeStyle='#E65100'; ctx.lineWidth=1;
-  ctx.beginPath(); ctx.arc(x+15,y+7,5,0,Math.PI*2); ctx.fill(); ctx.stroke();
-  ctx.fillStyle='#1a0a00'; ctx.beginPath(); ctx.arc(x+15,y+7,3,0,Math.PI*2); ctx.fill();
-  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(x+14,y+6,1.2,0,Math.PI*2); ctx.fill();
-  // くちばし
-  ctx.fillStyle='#E65100';
-  ctx.beginPath(); ctx.moveTo(x+22,y+4); ctx.lineTo(x+40,y+6); ctx.lineTo(x+38,y+10); ctx.lineTo(x+28,y+12); ctx.fill();
-  drawLeg(x+14,y+50,x+10,y+62+lo*4,wc);
-  drawLeg(x+32,y+50,x+36,y+62+(1-lo)*4,wc);
+  // 脚（後方へ蹴り出し・3本指）
+  [[cx-1,y+44,3,7],[cx+5,y+44,2,5]].forEach(([lx,ly,lw,toelen])=>{
+    const ex=lx-(lw===3?10:7), ey=ly+(lw===3?9:11);
+    ctx.strokeStyle=P.core; ctx.lineWidth=lw; ctx.beginPath(); ctx.moveTo(lx,ly); ctx.lineTo(ex,ey); ctx.stroke();
+    [-28,0,28].forEach(ta=>{ const arad=(160+ta)*RAD; const tx2=ex+Math.cos(arad)*toelen, ty3=ey+Math.sin(arad)*toelen;
+      ctx.lineWidth=Math.max(1,lw-1); ctx.beginPath(); ctx.moveTo(ex,ey); ctx.lineTo(tx2,ty3); ctx.stroke(); });
+  });
+  // 主翼（上後方へ大きくスイープ・層状の風切り羽＋膜）
+  const sx=cx+4, sy=y+12, wf=wb*0.10;
+  const m0x=sx+Math.cos(204*RAD+wf)*80, m0y=sy+Math.sin(204*RAD+wf)*80;
+  const m1x=sx+Math.cos(227*RAD+wf)*58, m1y=sy+Math.sin(227*RAD+wf)*58;
+  const m3x=sx+Math.cos(240*RAD+wf)*46, m3y=sy+Math.sin(240*RAD+wf)*46;
+  ctx.fillStyle=P.wd; ctx.beginPath(); ctx.moveTo(sx+3,sy+5); ctx.lineTo(m0x,m0y); ctx.lineTo(m1x,m1y); ctx.lineTo(m3x,m3y); ctx.lineTo(sx-3,sy+4); ctx.closePath(); ctx.fill();
+  [[204,78,9,P.wd],[215,68,8,P.wm],[227,56,7,P.wl],[240,44,6,P.wm]].forEach(([deg,ln,wd,col])=>{ blade(sx,sy,deg*RAD+wf,ln,wd,col,P.rim,-8); });
+  // 頭（右上ピーク）＋稲妻クレスト
+  ctx.fillStyle=P.head; ctx.strokeStyle=P.edge; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(cx+8,y-2); ctx.lineTo(cx+18,y-12); ctx.lineTo(cx+25,y-1); ctx.lineTo(cx+20,y+9); ctx.lineTo(cx+9,y+8); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle=P.elec; ctx.strokeStyle=P.edge; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(cx+13,y-7); ctx.lineTo(cx+4,y-24); ctx.lineTo(cx+12,y-14); ctx.lineTo(cx+6,y-30); ctx.lineTo(cx+16,y-14); ctx.lineTo(cx+14,y-4); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#FFB300'; ctx.strokeStyle='#E65100'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(cx+23,y-1); ctx.lineTo(cx+37,y+2); ctx.lineTo(cx+23,y+6); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#FF8F00'; ctx.beginPath(); ctx.moveTo(cx+23,y+2); ctx.lineTo(cx+32,y+3); ctx.lineTo(cx+23,y+6); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#FFD600'; ctx.strokeStyle='#E65100'; ellipse(cx+17,y+1,4,4); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#1A0A00'; ellipse(cx+18,y+1,2,2); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(cx+17,y,1,0,Math.PI*2); ctx.fill();
 }
 
 function drawPhoenix(x,y,fr,lo){
-  const pulse=Math.sin(fr*0.18)*6;
-  const wb=Math.sin(fr*0.22)*14;
-  const fireColors=['#FF6D00','#FF3D00','#FFEA00','#FF9100'];
-  // オーラ
-  ctx.globalAlpha=0.3;
-  for(let i=0;i<3;i++){
-    ctx.strokeStyle=fireColors[i]; ctx.lineWidth=3-i;
-    ellipse(x+26,y+26,32+i*10+pulse,32+i*10+pulse); ctx.stroke();
+  // tkinter版「不死鳥（スタイリッシュ改）」の忠実移植（lr=1.0固定＝満炎）
+  const cx=x+26;
+  const pulse=Math.sin(fr*0.16)*4;
+  const c_red='#FF3D00', c_org='#FF6D00', c_amb='#FF9100', c_gold='#FFEA00', c_white='#FFFDE7';
+  const lr=1.0, aura_n=6;
+
+  // 立ち昇る炎オーラ
+  for(let i=0;i<aura_n;i++){
+    const a=-Math.PI/2+(i-(aura_n-1)/2)*0.34;
+    const r=30*lr+pulse+(i%2)*6;
+    const ex=cx+Math.cos(a)*r, ey=(y+22)+Math.sin(a)*r;
+    blade(ex,ey,a,(16+(i%2)*8)*lr,4,[c_gold,c_amb,c_org][i%3],'',2);
   }
-  ctx.globalAlpha=1;
-  // 尾羽（炎）
-  for(let i=0;i<5;i++){
-    const sw=Math.sin(fr*0.14+i)*8;
-    const grad=ctx.createLinearGradient(x+16+i*6,y+44,x+16+i*6,y+80);
-    grad.addColorStop(0,fireColors[i%4]); grad.addColorStop(1,'rgba(255,100,0,0)');
-    ctx.fillStyle=grad;
-    ctx.beginPath();
-    ctx.moveTo(x+16+i*6,y+44); ctx.lineTo(x+10+i*5+sw,y+80); ctx.lineTo(x+22+i*5-sw,y+80); ctx.fill();
+  // 長い流れる尾羽
+  for(let ti=0;ti<4;ti++){
+    const off=(ti-1.5)*9, a=(90+(ti-1.5)*10)*RAD;
+    const bend=Math.sin(fr*0.13+ti)*0.06;
+    blade(cx+off,y+48,a+bend,64+ti*6,6,[c_red,c_org,c_amb,c_gold][ti%4],'',10);
   }
-  // 翼（炎）
-  const fireGrad1=ctx.createLinearGradient(x-80,y,x+6,y+40);
-  fireGrad1.addColorStop(0,'#FF6D00'); fireGrad1.addColorStop(1,'#FFEA00');
-  ctx.fillStyle=fireGrad1;
-  ctx.beginPath();
-  ctx.moveTo(x+6,y+26); ctx.lineTo(x-80,y-8+wb); ctx.lineTo(x-96,y+16+wb);
-  ctx.lineTo(x-78,y+38+wb); ctx.lineTo(x-40,y+50); ctx.lineTo(x+4,y+44); ctx.fill();
-  const fireGrad2=ctx.createLinearGradient(x+48,y,x+110,y+40);
-  fireGrad2.addColorStop(0,'#FFEA00'); fireGrad2.addColorStop(1,'#FF6D00');
-  ctx.fillStyle=fireGrad2;
-  ctx.beginPath();
-  ctx.moveTo(x+46,y+26); ctx.lineTo(x+132,y-8-wb); ctx.lineTo(x+148,y+16-wb);
-  ctx.lineTo(x+130,y+38-wb); ctx.lineTo(x+92,y+50); ctx.lineTo(x+48,y+44); ctx.fill();
-  // ボディ
-  const bodyGrad=ctx.createLinearGradient(x,y,x+52,y+52);
-  bodyGrad.addColorStop(0,'#FF3D00'); bodyGrad.addColorStop(1,'#FF6D00');
-  ctx.fillStyle=bodyGrad; ctx.strokeStyle='#FFEA00'; ctx.lineWidth=2;
-  ctx.beginPath();
-  ctx.moveTo(x+8,y+2); ctx.lineTo(x+44,y+2); ctx.lineTo(x+50,y+24);
-  ctx.lineTo(x+48,y+48); ctx.lineTo(x+26,y+54); ctx.lineTo(x+4,y+48); ctx.lineTo(x+2,y+24);
-  ctx.closePath(); ctx.fill(); ctx.stroke();
-  // 胸の炎
-  ctx.fillStyle='#FFEA00';
-  ctx.beginPath(); ctx.moveTo(x+26,y+10); ctx.lineTo(x+8,y+48); ctx.lineTo(x+44,y+48); ctx.fill();
-  ctx.fillStyle='#FFFFFF'; ctx.globalAlpha=0.6;
-  ctx.beginPath(); ctx.moveTo(x+26,y+18); ctx.lineTo(x+14,y+46); ctx.lineTo(x+38,y+46); ctx.fill();
-  ctx.globalAlpha=1;
-  // 頭
-  const headGrad=ctx.createLinearGradient(x+10,y-6,x+42,y+22);
-  headGrad.addColorStop(0,'#FFEA00'); headGrad.addColorStop(1,'#FF6D00');
-  ctx.fillStyle=headGrad; ctx.strokeStyle='#FF3D00'; ctx.lineWidth=1.5;
-  ctx.beginPath();
-  ctx.moveTo(x+14,y-4); ctx.lineTo(x+38,y-4); ctx.lineTo(x+42,y+16);
-  ctx.lineTo(x+30,y+22); ctx.lineTo(x+18,y+22); ctx.lineTo(x+10,y+16);
-  ctx.closePath(); ctx.fill(); ctx.stroke();
-  // 冠
-  for(let i=0;i<3;i++){
-    ctx.fillStyle=fireColors[i];
-    ctx.beginPath();
-    ctx.moveTo(x+18+i*8,y-4); ctx.lineTo(x+14+i*8,y-22+i*4); ctx.lineTo(x+22+i*8,y-4); ctx.fill();
+  for(let ti=0;ti<4;ti++){
+    const off=(ti-1.5)*9, a=(90+(ti-1.5)*10)*RAD;
+    const ex=cx+off+Math.cos(a)*(64+ti*6), ey=(y+48)+Math.sin(a)*(64+ti*6);
+    blade(ex,ey,a,14,3,c_gold,'',3);
   }
-  // 目
-  ctx.fillStyle='#FFEA00'; ellipse(x+17,y+9,6,6); ctx.fill();
-  ctx.fillStyle='#1a0a00'; ellipse(x+17,y+9,3.5,3.5); ctx.fill();
-  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(x+16,y+8,1.5,0,Math.PI*2); ctx.fill();
-  // くちばし
-  ctx.fillStyle='#FF8F00';
-  ctx.beginPath(); ctx.moveTo(x+24,y+6); ctx.lineTo(x+44,y+8); ctx.lineTo(x+42,y+12); ctx.lineTo(x+30,y+14); ctx.fill();
-  drawLeg(x+16,y+52,x+12,y+65+lo*4,'#FF6D00');
-  drawLeg(x+36,y+52,x+40,y+65+(1-lo)*4,'#FF6D00');
+  // 翼（上方へ伸びる炎フェザー＋燃える羽先）
+  const tip=lr>0.85?c_white:c_gold;
+  const lsx=x+12, lsy=y+26;
+  [[200,92,9,c_red],[210,80,8,c_org],[221,66,7,c_amb],[233,52,6,c_gold]].forEach(([deg,ln,wd,col])=>{
+    blade(lsx,lsy,deg*RAD,ln*lr,wd,col,'',-10);
+    const tx=lsx+Math.cos(deg*RAD)*ln*lr, ty=lsy+Math.sin(deg*RAD)*ln*lr;
+    ctx.fillStyle=tip; ctx.beginPath(); ctx.arc(tx,ty,4,0,Math.PI*2); ctx.fill();
+  });
+  const rsx=x+40, rsy=y+26;
+  [[340,92,9,c_red],[330,80,8,c_org],[319,66,7,c_amb],[307,52,6,c_gold]].forEach(([deg,ln,wd,col])=>{
+    blade(rsx,rsy,deg*RAD,ln*lr,wd,col,'',10);
+    const tx=rsx+Math.cos(deg*RAD)*ln*lr, ty=rsy+Math.sin(deg*RAD)*ln*lr;
+    ctx.fillStyle=tip; ctx.beginPath(); ctx.arc(tx,ty,4,0,Math.PI*2); ctx.fill();
+  });
+  // 舞う火の粉
+  for(let ei=0;ei<5;ei++){
+    const ea=(fr*0.05+ei*1.7)%(2*Math.PI);
+    const er=26+14*((fr*0.7+ei*13)%10)/10;
+    const eex=cx+Math.cos(ea)*er;
+    const eey=(y+10)-((fr*1.3+ei*17)%40);
+    const es=Math.max(1,3-Math.floor((40-((fr*1.3+ei*17)%40))/20));
+    ctx.fillStyle=[c_gold,c_amb][ei%2];
+    ctx.beginPath(); ctx.arc(eex,eey,es,0,Math.PI*2); ctx.fill();
+  }
+  // 胴（ティアドロップ＋炎グラデ）
+  ctx.fillStyle=c_red; ctx.strokeStyle=c_org; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(cx,y-2); ctx.lineTo(x+48,y+26); ctx.lineTo(cx+4,y+54);
+  ctx.lineTo(cx-4,y+54); ctx.lineTo(x+4,y+26); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle=c_org;
+  ctx.beginPath(); ctx.moveTo(cx,y+6); ctx.lineTo(x+42,y+28); ctx.lineTo(cx+3,y+50);
+  ctx.lineTo(cx-3,y+50); ctx.lineTo(x+10,y+28); ctx.closePath(); ctx.fill();
+  ctx.fillStyle=c_amb;
+  ctx.beginPath(); ctx.moveTo(cx,y+14); ctx.lineTo(x+38,y+30); ctx.lineTo(cx,y+46);
+  ctx.lineTo(x+14,y+30); ctx.closePath(); ctx.fill();
+  ctx.fillStyle=c_gold; ellipse(cx,y+30,7,8); ctx.fill();
+  // 炎のフレアスカート（扇状の炎ブレード）
+  const skirt_n=10, sx0=cx, sy0=y+38;
+  const skirtCols=[c_red,c_org,c_amb,c_gold,c_amb,c_org,c_red,c_org,c_amb,c_gold];
+  for(let i=0;i<skirt_n;i++){
+    const t=i/(skirt_n-1);
+    const sway=Math.sin(fr*0.13+i*0.6)*6;
+    const deg=55+t*160+sway;
+    const arch=Math.sin(t*Math.PI);
+    const ln=(60+arch*48)*lr;
+    const wd=Math.max(3,8-Math.abs(t-0.5)*6);
+    const bow=(t-0.5)*-28;
+    blade(sx0,sy0,deg*RAD,ln,wd,skirtCols[i%skirtCols.length],'',bow);
+    const tx=sx0+Math.cos(deg*RAD)*ln, ty=sy0+Math.sin(deg*RAD)*ln;
+    ctx.fillStyle=c_gold; ctx.beginPath(); ctx.arc(tx,ty,3,0,Math.PI*2); ctx.fill();
+  }
+  // 後方へ流れる外周の長い炎リボン
+  for(let ri=0;ri<3;ri++){
+    const rdeg=140+ri*18+Math.sin(fr*0.1+ri)*8;
+    const rln=(100+ri*20)*lr;
+    blade(sx0-4,sy0+4,rdeg*RAD,rln,4,[c_gold,c_amb,c_org][ri],'',-32);
+  }
+  // 脚（炎を纏う鉤爪）
+  [[-4,1.0],[4,0.85]].forEach(([lxo,llen])=>{
+    const lx0=cx+lxo, ly0=y+53, ly1=ly0+13*llen;
+    ctx.strokeStyle=c_amb; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(lx0,ly0); ctx.lineTo(lx0,ly1); ctx.stroke();
+    const flick=Math.sin(fr*0.3+lxo)*2;
+    blade(lx0,(ly0+ly1)/2,(270+flick)*RAD,10*lr,3,c_gold,'',4);
+    [-30,0,30].forEach(ta=>{
+      const arad=(110+ta)*RAD;
+      const tx2=lx0+Math.cos(arad)*7, ty3=ly1+Math.sin(arad)*5;
+      ctx.strokeStyle='#3E0A00'; ctx.lineWidth=2;
+      ctx.beginPath(); ctx.moveTo(lx0,ly1); ctx.lineTo(tx2,ty3); ctx.stroke();
+      ctx.fillStyle=c_gold; ctx.beginPath(); ctx.arc(tx2,ty3,2,0,Math.PI*2); ctx.fill();
+    });
+  });
+  // 首・頭・炎の冠
+  ctx.fillStyle=c_org;
+  ctx.beginPath(); ctx.moveTo(cx+2,y+2); ctx.lineTo(cx+12,y-14); ctx.lineTo(cx+8,y-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle=c_org; ctx.strokeStyle=c_amb; ctx.lineWidth=1; ellipse(cx+10,y-11,9,9); ctx.fill(); ctx.stroke();
+  for(let ci=0;ci<3;ci++){
+    const cxo=(ci-1)*6, sway=Math.sin(fr*0.22+ci)*0.08;
+    blade(cx+10+cxo,y-16,(270)*RAD+sway,22+ci*2,4,[c_gold,c_amb,c_red][ci],'',3);
+  }
+  ctx.fillStyle=c_gold; ctx.strokeStyle=c_org; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(cx+17,y-13); ctx.lineTo(cx+30,y-9); ctx.lineTo(cx+17,y-5); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#3E0A00'; ellipse(cx+12,y-11,3,3); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(cx+11,y-12,1,0,Math.PI*2); ctx.fill();
 }
 
 // ── 障害物描画 ─────────────────────────────────
