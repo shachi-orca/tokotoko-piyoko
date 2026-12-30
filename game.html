@@ -55,6 +55,15 @@ canvas {
   -webkit-user-select:none; user-select:none;
   border:none; border-left:2px solid rgba(255,255,255,0.15);
 }
+#diveZone,#pauseZone {
+  background:#E65100; color:#fff;
+  font-size:13px; font-weight:bold;
+  padding:26px 0; border:none;
+  -webkit-user-select:none; user-select:none;
+}
+#diveZone { display:none; flex:0 0 130px; }
+#diveZone.show { display:block; }
+#pauseZone { flex:0 0 90px; background:#546E7A; }
 #touchHint {
   color:rgba(255,255,255,0.4);
   font-size:12px; text-align:center;
@@ -68,6 +77,8 @@ canvas {
   <canvas id="c" width="800" height="400"></canvas>
   <div id="controlBar">
     <button id="jumpZone">👆 タップでジャンプ</button>
+    <button id="diveZone">🦅 急降下</button>
+    <button id="pauseZone">⏸ 休憩</button>
     <button id="titleZone">🏠 タイトルへ</button>
   </div>
   <div id="touchHint">タップ or スペースでジャンプ</div>
@@ -76,7 +87,7 @@ canvas {
 <script>
 const W=800,H=400,GROUND=310;
 const canvas=document.getElementById('c');
-const ctx=canvas.getContext('2d');
+let ctx=canvas.getContext('2d'); // drawSolid中だけオフスクリーンへ差し替える
 
 // ── 定数 ──────────────────────────────────────
 const DIFF={
@@ -120,7 +131,7 @@ let state='title';
 let diffKey='ふつう';
 let skinKey='ノーマル';
 let menuIndex=0;
-const MENU_ITEMS=['ゲームスタート','難易度','スキン','遊び方'];
+const MENU_ITEMS=['ゲームスタート','難易度','スキン','遊び方','サウンド'];
 
 // プレイヤー
 let px,py,pvx,pvy,pW,pH,jumping,jumpCount,jumpTotal,spaceDown;
@@ -129,13 +140,10 @@ let px,py,pvx,pvy,pW,pH,jumping,jumpCount,jumpTotal,spaceDown;
 let score,distance,gameSpeed,cloverCount,frame;
 let spawnTimer,itemSpawnTimer,lastEnemyType;
 let obstacles,items;
-let clouds,grasses;
+let clouds;
 let evolveTimer,evolveStage,prevStage;
 let activeMissions,missionFlash,missionText;
 let ranking=[];
-
-// 背景グラデーション用
-let bgPhase=0;
 
 // 鷲
 let eagleCharge,eagleChargeMax=220,eagleStrikeTimer,eagleDiveActive,eagleDiveSpeed,
@@ -177,13 +185,12 @@ function reset(){
   gameSpeed=d.speed; 
   const gravity=d.gravity;
   window._gravity=gravity;
-  px=60; py=GROUND; pW=24; pH=30;
+  px=60; pW=24; pH=30; py=GROUND-pH;
   pvx=0; pvy=0; jumping=false; jumpCount=0; jumpTotal=0; spaceDown=false;
   score=0; distance=0; cloverCount=0; frame=0;
   spawnTimer=0; itemSpawnTimer=0; lastEnemyType=null;
   obstacles=[]; items=[];
   clouds=[[200,80],[600,50],[900,100]];
-  grasses=[[100,330],[300,330],[500,330],[700,330],[900,330]];
   evolveTimer=0; evolveStage=-1; prevStage=0;
   missionFlash=0; missionText='';
 
@@ -196,6 +203,7 @@ function reset(){
   flameEffectTimer=0; flameTargetX=0; flameTargetY=310; flameParticles=[];
   akuryoTimer=0; akuryoHitFlash=0; akuryoKills=0;
   popups=[];
+  fx=[]; shake=0; camLift=0; landSquash=0; deathTimer=0;
 
   pickMissions();
 }
@@ -205,11 +213,24 @@ function doJump(){
   const maxJ=cs>=9?3:cs>=6?2:1;
   if(jumpCount<maxJ){
     jumping=true; pvy=-12; jumpCount++; jumpTotal++;
+    landSquash=0; dust(5); sfx('jump');
   }
 }
 
 // ── 入力 ──────────────────────────────────────
+function startDive(){
+  if(state==='playing' && getStage()===6 && jumping && !eagleDiveActive){
+    eagleDiveActive=true; eagleDiveSpeed=18;
+  }
+}
+function setPaused(on){
+  if(on&&state==='playing') state='paused';
+  else if(!on&&state==='paused') state='playing';
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden) setPaused(true);});
+for(const ev of ['pointerdown','touchend','keydown']) document.addEventListener(ev,unlockAudio,{capture:true,passive:true});
 document.addEventListener('keydown',e=>{
+  if((e.key==='m'||e.key==='M')&&!e.repeat) toggleSound();
   if(state==='title'){
     if(e.key==='ArrowUp') menuIndex=(menuIndex-1+MENU_ITEMS.length)%MENU_ITEMS.length;
     else if(e.key==='ArrowDown') menuIndex=(menuIndex+1)%MENU_ITEMS.length;
@@ -217,11 +238,13 @@ document.addEventListener('keydown',e=>{
   } else if(state==='playing'){
     if(e.key===' '){e.preventDefault();spaceDown=true;doJump();}
     else if(e.key==='ArrowDown'||e.key==='s'||e.key==='S'){
-      if(getStage()===6 && jumping && !eagleDiveActive){
-        eagleDiveActive=true; eagleDiveSpeed=18;
-      }
-    }
+      startDive();
+    } else if(e.key==='p'||e.key==='P'||e.key==='Escape') setPaused(true);
+  } else if(state==='paused'){
+    if(e.key===' '||e.key==='Enter'||e.key==='p'||e.key==='P'||e.key==='Escape'){e.preventDefault();setPaused(false);}
+    else if(e.key==='b'||e.key==='B') state='title';
   } else if(state==='gameover'){
+    if(deathTimer>0) return;
     if(e.key==='r'||e.key==='R'){reset();state='playing';}
     else if(e.key==='b'||e.key==='B'||e.key==='Escape') state='title';
   } else if(state==='howto'){
@@ -256,13 +279,20 @@ const titleZoneEl=document.getElementById('titleZone');
 const controlBarEl=document.getElementById('controlBar');
 jumpZoneEl.addEventListener('touchstart',e=>{e.preventDefault();if(state==='playing')doJump();},{passive:false});
 jumpZoneEl.addEventListener('mousedown',e=>{e.preventDefault();if(state==='playing')doJump();});
-titleZoneEl.addEventListener('touchstart',e=>{e.preventDefault();if(state==='playing')state='title';},{passive:false});
-titleZoneEl.addEventListener('mousedown',e=>{e.preventDefault();if(state==='playing')state='title';});
+titleZoneEl.addEventListener('touchstart',e=>{e.preventDefault();if(state==='playing'||state==='paused')state='title';},{passive:false});
+titleZoneEl.addEventListener('mousedown',e=>{e.preventDefault();if(state==='playing'||state==='paused')state='title';});
+const diveZoneEl=document.getElementById('diveZone');
+const pauseZoneEl=document.getElementById('pauseZone');
+for(const ev of ['touchstart','mousedown']){
+  diveZoneEl.addEventListener(ev,e=>{e.preventDefault();startDive();},{passive:false});
+  pauseZoneEl.addEventListener(ev,e=>{e.preventDefault();setPaused(state==='playing');},{passive:false});
+}
 function handleTap(x,y){
   if(state==='playing'){ doJump(); }
   else if(state==='title'){ titleTap(x,y); }
   else if(state==='gameover'){ gameOverTap(x,y); }
   else if(state==='howto'){ state='title'; }
+  else if(state==='paused'){ setPaused(false); }
 }
 // タイトル：メニュー項目を直接タップして選択＋決定
 function titleTap(x,y){
@@ -285,10 +315,13 @@ function titleSelect(){
     skinKey=keys[(keys.indexOf(skinKey)+1)%keys.length];
   } else if(menuIndex===3){
     state='howto';
+  } else if(menuIndex===4){
+    toggleSound();
   }
 }
 // ゲームオーバー：リトライ／タイトルへ、を別ゾーンでタップ判定
 function gameOverTap(x,y){
+  if(deathTimer>0) return; // ミス演出中の誤タップ防止
   if(y>=300&&y<=336){
     if(x>=100&&x<=W/2-10){ reset(); state='playing'; return; }
     if(x>=W/2+10&&x<=700){ state='title'; return; }
@@ -297,17 +330,18 @@ function gameOverTap(x,y){
 
 // ── 更新 ──────────────────────────────────────
 function update(){
+  if(deathTimer>0){
+    deathTimer--; shake*=0.9;
+    fx=fx.filter(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=p.g;p.life--;return p.life>0;});
+    return;
+  }
   frame++;
-  bgPhase+=0.005;
+  stepScene();
 
   // 背景オブジェクト更新
   for(const c of clouds){
     c[0]-=gameSpeed*0.2;
     if(c[0]<-100){c[0]=W+60;c[1]=30+Math.random()*100;}
-  }
-  for(const g of grasses){
-    g[0]-=gameSpeed;
-    if(g[0]<-40){g[0]=W+Math.random()*60;}
   }
 
   if(state!=='playing') return;
@@ -322,6 +356,7 @@ function update(){
   // 進化検知
   if(cs>prevStage){
     prevStage=cs; evolveTimer=60; evolveStage=cs;
+    burst(px+pW/2,py+pH/2,26,['#FFD600','#FFF59D','#FFFFFF'],7,0.08,4); sfx('evolve');
   }
 
   // サイズ
@@ -339,7 +374,7 @@ function update(){
   if(jumping){
     py+=pvy;
     pvy+=d.gravity;
-    if(py>=groundY){py=groundY;jumping=false;jumpCount=0;}
+    if(py>=groundY){py=groundY;jumping=false;jumpCount=0;landSquash=10;dust(8);sfx('land');}
   } else {
     py=groundY;
   }
@@ -353,7 +388,10 @@ function update(){
   items=items.filter(it=>{
     it.x-=gameSpeed;
     if(px<it.x+it.w&&px+pW>it.x&&py<it.y+it.h&&py+pH>it.y){
-      score+=3; cloverCount++; return false;
+      score+=3; cloverCount++;
+      burst(it.x+10,it.y+10,10,['#FFD54F','#AED581','#FFFFFF'],4,0.1,3);
+      popups.push([it.x+10,it.y-6,'+3','#FFF59D',40]); sfx('item');
+      return false;
     }
     return it.x>-30;
   });
@@ -410,7 +448,7 @@ function update(){
     }
     if(eagleCharge>=eagleChargeMax){
       obstacles=obstacles.filter(o=>!(px<o.x&&o.x<px+400));
-      eagleCharge=0; eagleStrikeTimer=30;
+      eagleCharge=0; eagleStrikeTimer=30; addShake(8); sfx('blast');
     }
     if(eagleStrikeTimer>0) eagleStrikeTimer--;
   }
@@ -420,7 +458,7 @@ function update(){
     const groundY2=groundY;
     if(py>=groundY2){
       py=groundY2; eagleDiveActive=false; jumping=false; jumpCount=0;
-      eagleLandingY=groundY2; eagleImpactTimer=25;
+      eagleLandingY=groundY2; eagleImpactTimer=25; addShake(16); landSquash=10; dust(14); sfx('blast');
       obstacles=obstacles.filter(o=>Math.abs(o.x-px)>=120);
       for(let i=0;i<16;i++){
         const ang=Math.random()*Math.PI*2, spd=5+Math.random()*9;
@@ -466,7 +504,7 @@ function update(){
     if(thunderCharge>=thunderMax){
       for(const obs of obstacles){
         if(px<obs.x&&obs.x<px+300){
-          thunderTargetX=obs.x+obs.w/2; thunderEffectTimer=15; lightningFlash=3;
+          thunderTargetX=obs.x+obs.w/2; thunderEffectTimer=15; lightningFlash=3; addShake(10); sfx('blast');
           obstacles=obstacles.filter(o=>o!==obs);
           thunderCharge=0; staticSparks=[];
           break;
@@ -488,7 +526,7 @@ function update(){
     let target=boss;
     if(!target) target=obstacles.find(o=>px<o.x&&o.x<px+350);
     if(target){
-      flameTargetX=target.x+target.w/2; flameTargetY=target.y+target.h/2; flameEffectTimer=20;
+      flameTargetX=target.x+target.w/2; flameTargetY=target.y+target.h/2; flameEffectTimer=20; addShake(10); sfx('blast');
       flameCharge=0;
       if(target.type==='akuryo'){
         target.hp--; akuryoHitFlash=14;
@@ -526,7 +564,7 @@ function update(){
     if(phoenixInvincible>0){
       survivors.push(obs); // 無敵中はすり抜けて消えない
     } else if(cs===10 && phoenixLives>0){
-      phoenixLives--; phoenixInvincible=90; phoenixReviveEffect=60;
+      phoenixLives--; phoenixInvincible=90; phoenixReviveEffect=60; addShake(16); sfx('evolve');
       for(let i=0;i<24;i++){
         const ang=Math.random()*6.28, spd=4+Math.random()*8;
         flameParticles.push([px+pW/2,py+pH/2,10+Math.random()*14,15+Math.random()*13,
@@ -550,6 +588,8 @@ function update(){
 
 function gameOver(){
   state='gameover';
+  deathTimer=36; addShake(22); sfx('over');
+  burst(px+pW/2,py+pH/2,22,['#FFFFFF','#FFEB3B','#FF9800'],8,0.15,4);
   const result=Math.floor(distance)*score;
   const entry={score:result,raw:score,dist:Math.floor(distance),diff:diffKey,
     stage:getStage(),date:new Date().toLocaleDateString('ja-JP')};
@@ -560,73 +600,313 @@ function gameOver(){
 }
 
 // ── 描画 ──────────────────────────────────────
-function getBgColors(cs,s){
-  if(cs===9||cs===10) return{top:'#0a1929',bot:'#0d2137',ground:'#1B5E20',line:'#1a3a1a'};
-  if(s>=75) return{top:'#1a237e',bot:'#283593',ground:'#2e7d32',line:'#1b5e20'};
-  if(s>=50) return{top:'#4a148c',bot:'#6a1b9a',ground:'#388E3C',line:'#2e7d32'};
-  if(s>=15) return{top:'#FF8F00',bot:'#FFB300',ground:'#388E3C',line:'#2e7d32'};
-  return{top:'#87CEEB',bot:'#B0E2FF',ground:'#5cb85c',line:'#4a9e4a'};
+// ── 3D風シーン（遠近法の地面・奥行き景色・立体陰影・カメラ）──────
+// 地面は本物の透視投影：奥行きz、縮尺s=1/z。z=1（s=1）がゲームの走行レーンで、
+// レーン上の座標は従来の800x400座標と一致するため、当たり判定には影響しない。
+const LANE=GROUND, HORIZON=205, TILE=90;
+const REDUCED_MOTION=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+let worldScroll=0, camLift=0, shake=0, fx=[], landSquash=0, deathTimer=0;
+let renderScale=1, highQuality=true;
+
+const PALETTES={
+  day:   {top:'#3FA9F5',bot:'#D6F1FF',mtA:'#8FB8D8',mtB:'#6FA58C',gFar:'#A5DB8C',gNear:'#3F9B45',leaf:'#43A047',road:'#D9B27C',sun:'#FFF6C8',star:0},
+  sunset:{top:'#E8643C',bot:'#FFD98A',mtA:'#C98577',mtB:'#94624F',gFar:'#D9C06A',gNear:'#5E8C35',leaf:'#C9752B',road:'#C99860',sun:'#FFF0A8',star:0},
+  dusk:  {top:'#3A1670',bot:'#E58AB4',mtA:'#8A5AA0',mtB:'#5A3A7C',gFar:'#8C7AB0',gNear:'#2F6B55',leaf:'#7A4FA8',road:'#A58498',sun:'#FFD9EC',star:0.5},
+  storm: {top:'#06111F',bot:'#2A5578',mtA:'#27465F',mtB:'#1A3246',gFar:'#2F6060',gNear:'#143F2A',leaf:'#1F6B5A',road:'#5F6B78',sun:'#DDEBFF',star:0.9},
+  ember: {top:'#14060F',bot:'#A83A22',mtA:'#5E2430',mtB:'#3A1620',gFar:'#7A3A2A',gNear:'#2A2A1E',leaf:'#8A2F1E',road:'#7A5548',sun:'#FFB48A',star:0.8},
+  cosmos:{top:'#0B0F3A',bot:'#5C6BC0',mtA:'#3A4390',mtB:'#262C66',gFar:'#4A6FA5',gNear:'#1C4A4A',leaf:'#3F7FB0',road:'#7C84B0',sun:'#FFFFFF',star:1},
+};
+function hexRgb(h){return[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));}
+for(const p of Object.values(PALETTES)) for(const k in p) if(k!=='star') p[k]=hexRgb(p[k]);
+function clonePal(p){const o={};for(const k in p)o[k]=k==='star'?p[k]:p[k].slice();return o;}
+let pal=clonePal(PALETTES.day), palTarget=PALETTES.day;
+function choosePalette(cs,s){
+  if(s>=75) return PALETTES.cosmos;
+  if(cs===10) return PALETTES.ember;
+  if(cs===9) return PALETTES.storm;
+  if(s>=30) return PALETTES.dusk;
+  if(s>=15) return PALETTES.sunset;
+  return PALETTES.day;
 }
+function rgb(c,a){return a===undefined?`rgb(${c[0]|0},${c[1]|0},${c[2]|0})`:`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;}
+function mix(a,b,t){return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];}
+const WHITE=[255,255,255], INK=[18,14,48];
 
-function drawBg(cs,s){
-  const bc=getBgColors(cs,s);
-  // 空グラデーション
-  const grad=ctx.createLinearGradient(0,0,0,H*0.75);
-  grad.addColorStop(0,bc.top);
-  grad.addColorStop(1,bc.bot);
-  ctx.fillStyle=grad;
-  ctx.fillRect(0,0,W,H);
+// 景色の配置（固定シードなので毎回同じ・状態を持たない）
+function seeded(seed){return()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};}
+const rnd=seeded(20260);
+const DECOR=Array.from({length:44},()=>({z:1.55+rnd()*5.5,u:rnd(),kind:rnd(),size:0.8+rnd()*0.6})).sort((a,b)=>b.z-a.z);
+const FRONT=Array.from({length:9},()=>({z:0.55+rnd()*0.06,u:rnd(),kind:rnd(),size:0.8+rnd()*0.4})).sort((a,b)=>b.z-a.z);
+const PEAKS=[0,1].map(()=>Array.from({length:9},(_,i)=>({x:i*130+rnd()*60,h:0.55+rnd()*0.45,w:110+rnd()*60})));
+const STARS=Array.from({length:60},()=>[rnd()*W,rnd()*190,0.6+rnd()*1.2,rnd()*6]);
 
-  // 雲
-  const cloudCol=s>=50&&s<75?'#ffab91':s>=75?'#7986cb':'#fff';
-  ctx.fillStyle=cloudCol;
-  ctx.globalAlpha=0.85;
-  for(const c of clouds){
-    drawCloud(c[0],c[1]);
+function stepScene(){
+  worldScroll+=gameSpeed;
+  for(const k in pal) pal[k]=k==='star'?pal[k]+(palTarget[k]-pal[k])*0.03:mix(pal[k],palTarget[k],0.03);
+  const lift=state==='playing'?Math.max(0,LANE-(py+pH)):0;
+  camLift+=(lift-camLift)*0.08;
+  shake=shake<0.3?0:shake*0.86;
+  if(landSquash>0) landSquash--;
+  fx=fx.filter(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=p.g;p.life--;return p.life>0;});
+}
+function addShake(v){if(!REDUCED_MOTION) shake=Math.max(shake,v);}
+function burst(x,y,n,cols,spd,g,r){
+  for(let i=0;i<n;i++){
+    const a=Math.random()*Math.PI*2,v=spd*(0.4+Math.random()*0.6),life=18+Math.random()*16;
+    fx.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,g,r:r*(0.5+Math.random()*0.7),life,max:life,col:cols[i%cols.length]});
+  }
+}
+function dust(n){
+  for(let i=0;i<n;i++){
+    const life=14+Math.random()*12;
+    fx.push({x:px+pW/2+(Math.random()-0.5)*pW,y:LANE,vx:-gameSpeed*0.35+(Math.random()-0.5)*4,vy:-Math.random()*1.6,g:0.03,
+      r:3+Math.random()*4,life,max:life,col:'#EAD9BC'});
+  }
+}
+function drawFx(){
+  for(const p of fx){
+    ctx.globalAlpha=p.life/p.max*0.85;
+    ctx.fillStyle=p.col; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
   }
   ctx.globalAlpha=1;
-
-  // 地面グラデーション
-  const gGrad=ctx.createLinearGradient(0,GROUND,0,H);
-  gGrad.addColorStop(0,bc.ground);
-  gGrad.addColorStop(1,darken(bc.ground,0.7));
-  ctx.fillStyle=gGrad;
-  ctx.fillRect(0,GROUND+2,W,H-GROUND);
-
-  // 地面ライン
-  ctx.strokeStyle=bc.line;
-  ctx.lineWidth=3;
-  ctx.beginPath(); ctx.moveTo(0,GROUND+2); ctx.lineTo(W,GROUND+2); ctx.stroke();
-
-  // 草
-  if(cs<7){
-    ctx.fillStyle='#4CAF50';
-    for(const g of grasses) drawGrass(g[0],g[1]);
-  }
 }
 
-function drawCloud(x,y){
-  ctx.beginPath();
-  ctx.arc(x+30,y+15,22,0,Math.PI*2);
-  ctx.arc(x+50,y+12,18,0,Math.PI*2);
-  ctx.arc(x+15,y+18,16,0,Math.PI*2);
-  ctx.arc(x+40,y+8,20,0,Math.PI*2);
+function horizonY(){return REDUCED_MOTION?HORIZON:HORIZON-Math.min(30,camLift*0.17);}
+function drawBg(cs,s){
+  palTarget=choosePalette(cs,s);
+  const hz=horizonY(), hgt=LANE-hz, M=24;
+  // 空
+  let g=ctx.createLinearGradient(0,0,0,hz+10);
+  g.addColorStop(0,rgb(pal.top)); g.addColorStop(1,rgb(pal.bot));
+  ctx.fillStyle=g; ctx.fillRect(-M,-M,W+M*2,hz+M+10);
+  if(pal.star>0.05){
+    ctx.fillStyle='#fff';
+    for(const st of STARS){
+      ctx.globalAlpha=pal.star*(0.55+0.45*Math.sin(frame*0.04+st[3]));
+      ctx.fillRect(st[0],st[1],st[2],st[2]);
+    }
+    ctx.globalAlpha=1;
+  }
+  // 太陽／月
+  g=ctx.createRadialGradient(590,120,8,590,120,150);
+  g.addColorStop(0,rgb(pal.sun,0.75)); g.addColorStop(1,rgb(pal.sun,0));
+  ctx.fillStyle=g; ctx.fillRect(440,-30,300,300);
+  ctx.fillStyle=rgb(pal.sun); ctx.beginPath(); ctx.arc(590,120,24,0,Math.PI*2); ctx.fill();
+  // 雲（下面に影をつけて厚みを出す）
+  for(const c of clouds) drawCloud(c[0],c[1]);
+  // 山（光の当たる面と陰の面）
+  drawPeaks(PEAKS[0],pal.mtA,0.03,95,hz,true);
+  drawPeaks(PEAKS[1],pal.mtB,0.07,52,hz,false);
+
+  // 透視投影の地面
+  g=ctx.createLinearGradient(0,hz,0,H);
+  g.addColorStop(0,rgb(mix(pal.gFar,pal.bot,0.45))); g.addColorStop(0.25,rgb(pal.gFar)); g.addColorStop(1,rgb(pal.gNear));
+  ctx.fillStyle=g; ctx.fillRect(-M,hz,W+M*2,H-hz+M);
+  for(let r=0;r<13;r++){
+    const s1=1/(0.5+r*0.35), s0=1/(0.85+r*0.35);
+    floorRow(s1,s0,hz,hgt,r%2,`rgba(10,50,30,${0.15*Math.min(1,s0*1.6)})`);
+  }
+  // 走行レーン（道）
+  const nearS=1/0.85, farS=1/1.2, ny=hz+hgt*nearS, fy=hz+hgt*farS;
+  g=ctx.createLinearGradient(0,fy,0,ny);
+  g.addColorStop(0,rgb(mix(pal.road,INK,0.12))); g.addColorStop(1,rgb(mix(pal.road,WHITE,0.12)));
+  ctx.fillStyle=g; ctx.fillRect(-M,fy,W+M*2,ny-fy);
+  floorRow(nearS,farS,hz,hgt,0,'rgba(70,35,10,0.10)');
+  ctx.fillStyle=rgb(mix(pal.road,INK,0.5)); ctx.fillRect(-M,ny,W+M*2,5);
+  ctx.fillStyle=rgb(mix(pal.gFar,WHITE,0.25)); ctx.fillRect(-M,fy-2,W+M*2,2);
+
+  for(const d of DECOR) drawDecor(d,hz,hgt);
+}
+// 奥の辺s0・手前の辺s1に挟まれた帯へ、消失点に収束する市松模様を描く
+function floorRow(s1,s0,hz,hgt,parity,col){
+  const half=430/s0, y0=hz+hgt*s0, y1=hz+hgt*s1;
+  const X=(k,s)=>W/2+(k*TILE-worldScroll-W/2)*s;
+  let k=Math.floor((worldScroll+W/2-half)/TILE);
+  const end=Math.ceil((worldScroll+W/2+half)/TILE);
+  if((((k+parity)%2)+2)%2) k++;
+  ctx.fillStyle=col; ctx.beginPath();
+  for(;k<end;k+=2){
+    ctx.moveTo(X(k,s0),y0); ctx.lineTo(X(k+1,s0),y0); ctx.lineTo(X(k+1,s1),y1); ctx.lineTo(X(k,s1),y1); ctx.closePath();
+  }
   ctx.fill();
 }
-
-function drawGrass(x,y){
-  ctx.fillStyle='#66BB6A';
-  ctx.beginPath();
-  ctx.moveTo(x,y); ctx.lineTo(x+5,y-14); ctx.lineTo(x+10,y);
-  ctx.lineTo(x+15,y-18); ctx.lineTo(x+20,y); ctx.fill();
-  ctx.fillStyle='#4CAF50';
-  ctx.beginPath();
-  ctx.moveTo(x+2,y); ctx.lineTo(x+5,y-10); ctx.lineTo(x+8,y); ctx.fill();
+function drawPeaks(list,col,speed,height,hz,snow){
+  const span=9*130, light=rgb(mix(col,WHITE,0.22)), dark=rgb(mix(col,INK,0.2));
+  for(const p of list){
+    const x=(((p.x-worldScroll*speed)%span)+span)%span-170, h=height*p.h, top=hz-h, mx=x+p.w*0.45;
+    poly([x,hz+1, mx,top, mx+p.w*0.1,hz+1],light,null);
+    poly([mx,top, x+p.w,hz+1, mx+p.w*0.1,hz+1],dark,null);
+    if(snow){
+      poly([mx,top, mx-p.w*0.126,top+h*0.28, mx-p.w*0.03,top+h*0.2, mx+p.w*0.03,top+h*0.3],rgb(mix(col,WHITE,0.8)),null);
+      poly([mx,top, mx+p.w*0.03,top+h*0.3, mx+p.w*0.09,top+h*0.2, mx+p.w*0.154,top+h*0.28],rgb(mix(col,WHITE,0.5)),null);
+    }
+  }
+}
+function drawDecor(d,hz,hgt){
+  const s=1/d.z, span=880*d.z+260;
+  const wx=(((d.u*span-worldScroll)%span)+span)%span-span/2;
+  const x=W/2+wx*s, y=hz+hgt*s, k=s*d.size;
+  const fog=Math.max(0,Math.min(0.75,(d.z-1.4)/6));
+  const tone=(c,t,w)=>rgb(mix(mix(c,w?WHITE:INK,t),pal.bot,fog));
+  const ball=(cx,cy,r)=>{
+    ctx.fillStyle=tone(pal.leaf,0.32); ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=tone(pal.leaf,0.04); ctx.beginPath(); ctx.arc(cx-r*0.13,cy-r*0.14,r*0.82,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=tone(pal.leaf,0.24,1); ctx.beginPath(); ctx.arc(cx-r*0.32,cy-r*0.36,r*0.42,0,Math.PI*2); ctx.fill();
+  };
+  if(d.z<1){ // 手前の草花（レーンより下に収まる高さ）
+    for(let i=0;i<4;i++){
+      const ox=(i-1.5)*7*k, hh=(9+(i*5+d.kind*9)%7)*k;
+      poly([x+ox-2.5*k,y, x+ox+(i-1.5)*2*k,y-hh, x+ox+2.5*k,y],i%2?tone(pal.gNear,0.1,1):tone(pal.gNear,0.25),null);
+    }
+    if(d.kind>0.4){
+      ctx.fillStyle=d.kind>0.7?'#FFD54F':'#FF8FB1';
+      for(let i=0;i<5;i++){ctx.beginPath();ctx.arc(x+Math.cos(i*1.257)*3.4*k,y-16*k+Math.sin(i*1.257)*3.4*k,2.6*k,0,Math.PI*2);ctx.fill();}
+      ctx.fillStyle='#FFFDE7'; ctx.beginPath(); ctx.arc(x,y-16*k,2.1*k,0,Math.PI*2); ctx.fill();
+    }
+    return;
+  }
+  ctx.fillStyle='rgba(10,20,30,0.2)'; ellipse(x+9*k,y,30*k,6*k); ctx.fill();
+  if(d.kind<0.4){ // 丸い木
+    ctx.fillStyle=tone([121,85,72],0.1,1); ctx.fillRect(x-6*k,y-46*k,6*k,46*k);
+    ctx.fillStyle=tone([121,85,72],0.35); ctx.fillRect(x,y-46*k,6*k,46*k);
+    ball(x+18*k,y-58*k,20*k); ball(x-18*k,y-60*k,21*k); ball(x,y-80*k,27*k);
+  } else if(d.kind<0.72){ // 針葉樹
+    ctx.fillStyle=tone([109,76,65],0.2); ctx.fillRect(x-5*k,y-18*k,10*k,18*k);
+    for(let i=0;i<3;i++){
+      const by=y-(14+i*25)*k, hw=(30-i*7)*k, ty=by-42*k;
+      poly([x-hw,by, x,ty, x+hw*0.2,by+5*k],tone(pal.leaf,0.12,1),null);
+      poly([x+hw,by, x,ty, x+hw*0.2,by+5*k],tone(pal.leaf,0.38),null);
+    }
+  } else if(d.kind<0.9){ // 茂み
+    ball(x-15*k,y-11*k,14*k); ball(x+15*k,y-11*k,14*k); ball(x,y-17*k,18*k);
+  } else { // 岩
+    poly([x-22*k,y, x-12*k,y-24*k, x+3*k,y-29*k, x+6*k,y],tone([150,150,160],0.15,1),null);
+    poly([x+3*k,y-29*k, x+20*k,y-15*k, x+24*k,y, x+6*k,y],tone([150,150,160],0.35),null);
+  }
+}
+function drawForeground(){
+  const hz=horizonY();
+  for(const d of FRONT) drawDecor(d,hz,LANE-hz);
+}
+function drawCloud(x,y){
+  const puffs=[[30,15,22],[50,12,18],[15,18,16],[40,8,20]];
+  const lay=(c,dx,dy,f)=>{
+    ctx.fillStyle=c; ctx.beginPath();
+    for(const[a,b,r]of puffs){ctx.moveTo(x+a+dx+r*f,y+b+dy);ctx.arc(x+a+dx,y+b+dy,r*f,0,Math.PI*2);}
+    ctx.fill();
+  };
+  lay(rgb(mix(pal.bot,INK,0.18)),2,4,1);
+  lay(rgb(mix(pal.bot,WHITE,0.6)),0,0,0.97);
+  lay(rgb(mix(pal.bot,WHITE,0.9)),-3,-4,0.72);
 }
 
-function darken(hex,f){
-  const r=parseInt(hex.slice(1,3),16),g2=parseInt(hex.slice(3,5),16),b=parseInt(hex.slice(5,7),16);
-  return`rgb(${Math.floor(r*f)},${Math.floor(g2*f)},${Math.floor(b*f)})`;
+// 地面に落ちる影：高く浮くほど小さく薄い
+function groundShadow(cx,feetY,w){
+  const h=Math.max(0,LANE-feetY), k=Math.max(0.35,1-h/260);
+  ctx.fillStyle=`rgba(15,10,35,${0.36*k})`;
+  ellipse(cx+5,LANE+2,w*0.62*k,6*k); ctx.fill();
+}
+
+// 2D絵を立体的に見せる陰影パス。輪郭をずらして抜いた三日月形を、右下に影・左上に光として重ねる
+const SPR=280, sprA=document.createElement('canvas'), sprB=document.createElement('canvas');
+const sprActx=sprA.getContext('2d'), sprBctx=sprB.getContext('2d');
+function drawSolid(cx,cy,depth,drawFn,zoom=1){ // zoom：拡大表示する絵を同じ倍率の解像度で描く
+  if(!highQuality){drawFn();return;}
+  const n=sprA.width, box=SPR/zoom, rs=renderScale*zoom, ox=cx-box/2, oy=cy-box/2, main=ctx;
+  sprActx.setTransform(1,0,0,1,0,0); sprActx.clearRect(0,0,n,n);
+  sprActx.setTransform(rs,0,0,rs,-ox*rs,-oy*rs);
+  ctx=sprActx;
+  try{drawFn();}finally{ctx=main;}
+  sprActx.setTransform(1,0,0,1,0,0);
+  const edge=(col,dir,d,alpha)=>{
+    const o=d*dir*rs;
+    sprBctx.globalCompositeOperation='copy'; sprBctx.drawImage(sprA,0,0);
+    sprBctx.globalCompositeOperation='source-in'; sprBctx.fillStyle=col; sprBctx.fillRect(0,0,n,n);
+    sprBctx.globalCompositeOperation='destination-out'; sprBctx.drawImage(sprA,o,o);
+    sprActx.save();
+    sprActx.globalCompositeOperation='source-atop'; sprActx.globalAlpha=alpha; sprActx.drawImage(sprB,0,0);
+    sprActx.restore();
+  };
+  edge('#140A3C',-1,depth*1.8,0.16); edge('#140A3C',-1,depth,0.2);
+  edge('#FFFFFF',1,depth*0.6,0.4);
+  ctx.drawImage(sprA,ox,oy,box,box);
+}
+function drawPlayer(cs,skin,bounce){
+  const cx=px+pW/2, feet=py+pH;
+  // 着地で潰れ、上昇・落下で伸びる
+  let sy=1;
+  if(landSquash>0) sy=1-0.22*Math.sin(landSquash/10*Math.PI);
+  else if(jumping) sy=1+Math.min(0.14,Math.abs(pvy)*0.011);
+  const tilt=jumping&&cs>0?Math.max(-0.2,Math.min(0.2,pvy*0.014)):0;
+  ctx.save();
+  ctx.translate(cx,feet); ctx.rotate(tilt); ctx.scale(1/Math.sqrt(sy),sy); ctx.translate(-cx,-feet);
+  drawSolid(cx,py+pH/2,cs>=6?2.5:4,()=>drawChar(px,py+bounce,cs,frame,skin));
+  ctx.restore();
+}
+function drawEnemySolid(o){
+  if(o.type==='akuryo'){drawEnemy(o);return;}
+  drawSolid(o.x+o.w/2,o.y+o.h/2,2.5,()=>drawEnemy(o));
+}
+// クローバー：コインのように縦軸で回転（当たり判定は従来どおり）
+function drawSpinClover(it){
+  const a=frame*0.07+it.y, c=Math.cos(a), w=Math.max(0.1,Math.abs(c));
+  const cx=it.x+11, cy=it.y+11+Math.sin(frame*0.08+it.y)*2, t=Math.sin(a)*3.5;
+  ctx.save(); ctx.translate(cx,cy);
+  ctx.fillStyle='#A86A00'; ellipse(t,0,15*w+0.5,15); ctx.fill();
+  ctx.fillStyle='#FFC928'; ellipse(0,0,15*w,15); ctx.fill();
+  ctx.fillStyle='#FFF0A0'; ellipse(0,0,12*w,12); ctx.fill();
+  ctx.scale(w*0.8,0.8); ctx.strokeStyle='#2E7D32'; drawClover(-11,-11);
+  ctx.restore();
+}
+function beginCamera(){
+  ctx.save();
+  if(REDUCED_MOTION) return;
+  const z=1+0.07*Math.sin(Math.min(1,evolveTimer/60)*Math.PI);
+  ctx.translate(px+(Math.random()-0.5)*shake,LANE+(Math.random()-0.5)*shake);
+  ctx.scale(z,z); ctx.translate(-px,-LANE);
+}
+
+// ── サウンド（Web Audioで合成・音源ファイル不要）────────────────
+let audio=null, soundOn=true, bgmNext=0, bgmStep=0;
+try{soundOn=localStorage.getItem('piyoSound')!=='off';}catch(e){}
+function unlockAudio(){
+  if(!soundOn) return;
+  try{
+    if(!audio){const A=window.AudioContext||window.webkitAudioContext; if(!A) return; audio=new A();}
+    if(audio.state==='suspended') audio.resume().catch(()=>{});
+  }catch(e){audio=null;}
+}
+function toggleSound(){
+  soundOn=!soundOn;
+  try{localStorage.setItem('piyoSound',soundOn?'on':'off');}catch(e){}
+  if(soundOn){unlockAudio();sfx('item');}
+}
+function tone(f0,f1,dur,type,vol,delay){
+  if(!soundOn||!audio||audio.state!=='running') return;
+  const t=audio.currentTime+(delay||0), o=audio.createOscillator(), g=audio.createGain();
+  o.type=type; o.frequency.setValueAtTime(f0,t); o.frequency.exponentialRampToValueAtTime(f1,t+dur);
+  g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t+dur);
+}
+function sfx(n){
+  if(n==='jump') tone(420,820,0.13,'triangle',0.12);
+  else if(n==='item'){tone(880,890,0.08,'square',0.04);tone(1320,1330,0.14,'square',0.04,0.07);}
+  else if(n==='land') tone(170,70,0.08,'sine',0.12);
+  else if(n==='evolve') [523,659,784,1047].forEach((f,i)=>tone(f,f*1.01,0.22,'triangle',0.11,i*0.08));
+  else if(n==='blast'){tone(320,45,0.35,'sawtooth',0.09);tone(90,35,0.4,'sine',0.18);}
+  else if(n==='over') [440,370,294,196].forEach((f,i)=>tone(f,f*0.97,0.24,'triangle',0.12,i*0.13));
+}
+const BGM=[523,0,659,784,0,659,587,0,523,0,587,659,0,440,392,0], BASS=[131,196,175,196];
+function stepBgm(){
+  if(state!=='playing'||!soundOn||!audio||audio.state!=='running') return;
+  const now=audio.currentTime;
+  if(bgmNext<now) bgmNext=now+0.05;
+  while(bgmNext<now+0.12){
+    const f=BGM[bgmStep%16], d=bgmNext-now;
+    if(f) tone(f,f,0.16,'triangle',0.035,d);
+    if(bgmStep%4===0){const b=BASS[(bgmStep/4|0)%4];tone(b,b,0.3,'sine',0.06,d);}
+    bgmStep++; bgmNext+=0.17;
+  }
 }
 
 // ── キャラ描画 ─────────────────────────────────
@@ -1423,63 +1703,55 @@ function drawClover(x,y){
 
 // ── タイトル描画 ──────────────────────────────
 function drawTitle(){
-  // 空グラデ
-  const grad=ctx.createLinearGradient(0,0,0,H);
-  grad.addColorStop(0,'#87CEEB'); grad.addColorStop(1,'#B0E2FF');
-  ctx.fillStyle=grad; ctx.fillRect(0,0,W,H);
-  // 雲
-  ctx.fillStyle='#fff'; ctx.globalAlpha=0.85;
-  for(const c of clouds) drawCloud(c[0],c[1]);
-  ctx.globalAlpha=1;
-  // 地面
-  const gGrad=ctx.createLinearGradient(0,GROUND,0,H);
-  gGrad.addColorStop(0,'#5cb85c'); gGrad.addColorStop(1,'#3a8a3a');
-  ctx.fillStyle=gGrad; ctx.fillRect(0,GROUND+2,W,H-GROUND);
-  ctx.strokeStyle='#4a9e4a'; ctx.lineWidth=3;
-  ctx.beginPath(); ctx.moveTo(0,GROUND+2); ctx.lineTo(W,GROUND+2); ctx.stroke();
-  // 草
-  for(const g of grasses) drawGrass(g[0],g[1]);
-
+  drawBg(3,0);
   // キャラプレビュー
   const skin=SKINS[skinKey];
-  score=3; // ひよこ表示用
-  drawChar(100,GROUND-40,3,frame,skin);
-  score=0;
+  groundShadow(100,LANE,68);
+  ctx.save(); ctx.translate(100,LANE); ctx.scale(2.2,2.2); ctx.translate(-15,-38);
+  drawSolid(15,18,3,()=>drawChar(0,0,3,frame,skin),2.2);
+  ctx.restore();
+  drawForeground();
 
   // タイトルロゴ
-  ctx.shadowBlur=15; ctx.shadowColor='rgba(255,150,0,0.6)';
-  ctx.fillStyle='#FF6F00';
-  ctx.font='bold 30px "Helvetica Neue",sans-serif';
+  ctx.font='bold 40px "Helvetica Neue",sans-serif';
   ctx.textAlign='center';
-  ctx.fillText('🐣 トコトコひよこ散歩',W/2,72);
   ctx.shadowBlur=0;
-  ctx.fillStyle='#888';
+  // 押し出し文字のロゴ
+  ctx.fillStyle='#9C3D00';
+  for(let i=5;i>0;i--) ctx.fillText('トコトコひよこ散歩',W/2+i*0.6,76+i);
+  ctx.lineWidth=5; ctx.lineJoin='round'; ctx.strokeStyle='#fff'; ctx.strokeText('トコトコひよこ散歩',W/2,76);
+  ctx.fillStyle='#FF7A00'; ctx.fillText('トコトコひよこ散歩',W/2,76);
+  ctx.fillStyle='#0D3B5C';
   ctx.font='13px "Helvetica Neue",sans-serif';
-  ctx.fillText('〜 紅蓮の不死鳥DX版 v2.0 〜',W/2,96);
+  ctx.fillText('〜 紅蓮の不死鳥DX版 v3.0 〜',W/2,106);
 
   // メニュー
+  ctx.fillStyle='rgba(20,60,40,0.25)'; roundRect(W/2-172,144,344,208,16); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.88)'; roundRect(W/2-172,138,344,208,16); ctx.fill();
   const diffCol=DIFF[diffKey].col;
   const menuLabels=[
     {label:'ゲームスタート', col:'#43A047'},
     {label:`難易度：${diffKey}`, col:diffCol},
     {label:`スキン：${skinKey}`, col:'#7B1FA2'},
     {label:'遊び方解説', col:'#555'},
+    {label:`サウンド：${soundOn?'ON':'OFF'}`, col:'#00695C'},
   ];
   for(let i=0;i<menuLabels.length;i++){
     const sel=(i===menuIndex);
     const {label,col}=menuLabels[i];
     if(sel){
-      ctx.fillStyle='rgba(255,255,255,0.2)';
+      ctx.fillStyle='rgba(255,152,0,0.18)';
       roundRect(W/2-160,148+i*40,320,34,10); ctx.fill();
     }
-    ctx.fillStyle=sel?'#FF9800':col;
+    ctx.fillStyle=sel?'#D84300':col;
     ctx.font=sel?'bold 17px sans-serif':'15px sans-serif';
     ctx.textAlign='center';
     ctx.fillText(sel?`▶  ${label}  ◀`:label, W/2, 170+i*40);
   }
-  ctx.fillStyle='#AAA';
-  ctx.font='12px sans-serif';
-  ctx.fillText('↑↓で選択　Enter/Space/タップで決定',W/2,360);
+  ctx.fillStyle='rgba(0,40,20,0.6)'; roundRect(W/2-130,360,260,20,10); ctx.fill();
+  ctx.fillStyle='#fff';
+  ctx.font='bold 12px sans-serif';
+  ctx.fillText('↑↓で選択　Enter/Space/タップで決定',W/2,374);
   ctx.textAlign='left';
 }
 
@@ -1487,10 +1759,16 @@ function drawTitle(){
 function drawPlaying(){
   const cs=getStage();
   const skin=SKINS[skinKey];
+  beginCamera();
   drawBg(cs,score);
 
+  // 接地影
+  for(const it of items) groundShadow(it.x+11,it.y+22,20);
+  for(const o of obstacles) if(o.type!=='akuryo') groundShadow(o.x+o.w/2,o.y+o.h,o.w);
+  groundShadow(px+pW/2,py+pH,pW);
+
   // クローバー
-  for(const it of items) drawClover(it.x,it.y);
+  for(const it of items) drawSpinClover(it);
 
   // 鷲：風パーティクル・舞う羽根
   for(const p of eagleWindParticles){
@@ -1526,7 +1804,7 @@ function drawPlaying(){
   }
 
   // 障害物（敵キャラ）
-  for(const obs of obstacles) drawEnemy(obs);
+  for(const obs of obstacles) drawEnemySolid(obs);
   if(cs===7 && owlWarningObs && owlPredictTimer<10){
     const wo=owlWarningObs, mx=wo.x+wo.w/2;
     ctx.fillStyle='#FFEA00'; ctx.font='bold 16px sans-serif'; ctx.textAlign='center';
@@ -1538,7 +1816,7 @@ function drawPlaying(){
 
   // プレイヤー（たまご状態は上下動なしで滑らかにスライド）
   const bounce=(jumping||cs===0)?0:Math.sin(frame*0.3)*2;
-  drawChar(px,py+bounce,cs,frame,skin);
+  drawPlayer(cs,skin,bounce);
 
   // 雷鳥：電撃ビーム演出
   if(thunderEffectTimer>0){
@@ -1597,6 +1875,10 @@ function drawPlaying(){
     ctx.strokeStyle='#FFEA00'; ctx.lineWidth=3;
     ctx.beginPath(); ctx.ellipse(px+pW/2,py+pH/2,26+fs,26+fs,0,0,Math.PI*2); ctx.stroke();
   }
+
+  drawFx();
+  drawForeground();
+  ctx.restore(); // カメラここまで（以降のUIは揺らさない）
 
   // 進化演出
   if(evolveTimer>0){
@@ -1671,6 +1953,7 @@ function drawPlaying(){
 
   // ミッション達成フラッシュ
   if(missionFlash>0){
+    ctx.fillStyle=`rgba(0,0,0,${missionFlash/90*0.6})`; roundRect(W/2-140,H-50,280,30,12); ctx.fill();
     ctx.fillStyle=`rgba(255,214,0,${missionFlash/90})`;
     ctx.font='bold 16px sans-serif';
     ctx.textAlign='center';
@@ -1737,29 +2020,29 @@ function drawGameOver(){
 
 // ── 遊び方 ────────────────────────────────────
 function drawHowTo(){
-  const grad=ctx.createLinearGradient(0,0,0,H);
-  grad.addColorStop(0,'#87CEEB'); grad.addColorStop(1,'#B0E2FF');
-  ctx.fillStyle=grad; ctx.fillRect(0,0,W,H);
+  drawBg(3,0);
   ctx.fillStyle='rgba(255,255,255,0.95)'; ctx.strokeStyle='#00bcd4'; ctx.lineWidth=3;
   roundRect(60,15,680,370,12); ctx.fill(); ctx.stroke();
   ctx.fillStyle='#00838F'; ctx.font='bold 18px sans-serif'; ctx.textAlign='center';
   ctx.fillText('📖 遊び方解説',W/2,50);
   const guide=[
     ['たまご〜にわとり','1回ジャンプのみ'],
-    ['鷲（スコア25〜）','2段ジャンプ＋↓で急降下'],
+    ['鷲（スコア25〜）','2段ジャンプ＋↓キー／急降下ボタン'],
     ['フクロウ（30〜）','スローモーション＋幻惑'],
     ['雷鳥（40〜）','3段ジャンプ＋電撃'],
     ['不死鳥（45〜）','炎ビーム＋2回復活'],
     ['クローバー','取るとスコア+3'],
     ['ミッション','毎プレイ3つのお題達成！'],
     ['難易度','タイトル画面で変更可'],
+    ['一時停止','P / ESC / 休憩ボタン'],
+    ['サウンド','Mキー または タイトル画面で切替'],
   ];
   ctx.textAlign='left';
   for(let i=0;i<guide.length;i++){
     ctx.fillStyle='#00838F'; ctx.font='bold 12px sans-serif';
-    ctx.fillText(`【${guide[i][0]}】`,90,90+i*30);
+    ctx.fillText(`【${guide[i][0]}】`,90,88+i*27);
     ctx.fillStyle='#333'; ctx.font='12px sans-serif';
-    ctx.fillText(guide[i][1],290,90+i*30);
+    ctx.fillText(guide[i][1],290,88+i*27);
   }
   ctx.fillStyle='#333'; ctx.font='bold 13px sans-serif'; ctx.textAlign='center';
   ctx.fillText('【 B / ESC / タップ 】で戻る',W/2,365);
@@ -1791,21 +2074,51 @@ const TOUCH_HINTS={
   playing:'タップ or スペースでジャンプ',
   gameover:'ボタンをタップして選択',
   howto:'タップで戻る',
+  paused:'タップで再開',
 };
-let _lastHintState=null;
-function loop(){
+let _lastHintState=null, _lastTime=0, _acc=0, _avgDt=16;
+const STEP=1000/60; // 60Hz基準の固定時間刻み（120Hz端末でも同じ速さ）
+function drawPaused(){
+  drawPlaying();
+  ctx.fillStyle='rgba(10,10,40,0.55)'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#fff'; ctx.textAlign='center';
+  ctx.font='bold 30px sans-serif'; ctx.fillText('⏸ ひとやすみ中',W/2,190);
+  ctx.font='14px sans-serif'; ctx.fillText('タップ / Space で再開　　B でタイトルへ',W/2,225);
+  ctx.textAlign='left';
+}
+function loop(now){
+  requestAnimationFrame(loop);
+  let dt=Math.min(100,now-_lastTime); _lastTime=now;
+  if(Math.abs(dt-STEP)<1.5) dt=STEP; // 60Hz画面では計測誤差による引っかかりを防ぐ
+  _acc+=dt;
+  _avgDt+=(dt-_avgDt)*0.02;
+  if(highQuality&&frame>180&&_avgDt>26){highQuality=false;resizeCanvas();} // 重い端末は自動で軽量化
+  while(_acc>=STEP-0.01){ _acc-=STEP; if(state!=='paused') update(); }
+  stepBgm();
   ctx.clearRect(0,0,W,H);
-  update();
   if(state==='title') drawTitle();
-  else if(state==='playing') drawPlaying();
+  else if(state==='playing'||(state==='gameover'&&deathTimer>0)) drawPlaying();
+  else if(state==='paused') drawPaused();
   else if(state==='gameover') drawGameOver();
   else if(state==='howto') drawHowTo();
+  diveZoneEl.classList.toggle('show',state==='playing'&&getStage()===6);
   if(state!==_lastHintState){
     touchHintEl.textContent=TOUCH_HINTS[state]||'';
-    controlBarEl.classList.toggle('show',state==='playing');
+    controlBarEl.classList.toggle('show',state==='playing'||state==='paused');
+    pauseZoneEl.textContent=state==='paused'?'▶ 再開':'⏸ 休憩';
     _lastHintState=state;
+    fitGame(); // 操作バーの有無で高さが変わるため再計算
   }
-  requestAnimationFrame(loop);
+}
+// 表示サイズと画面密度に合わせた解像度で描く（論理座標は常に800x400）
+function resizeCanvas(){
+  const shown=canvas.getBoundingClientRect().width/W||1;
+  renderScale=highQuality?Math.max(1,Math.min(2,shown*(window.devicePixelRatio||1))):1;
+  const cw=Math.round(W*renderScale), ch=Math.round(H*renderScale), n=Math.ceil(SPR*renderScale);
+  renderScale=n/SPR;
+  if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
+  ctx.setTransform(cw/W,0,0,ch/H,0,0);
+  if(sprA.width!==n) sprA.width=sprA.height=sprB.width=sprB.height=n;
 }
 
 // 画面サイズに合わせて拡大縮小（縦横どちらの向きでも画面内に収まるように）
@@ -1819,6 +2132,7 @@ function fitGame(){
   const availH=window.innerHeight;
   const scale=Math.min(availW/naturalW, availH/naturalH);
   gameWrapperEl.style.transform=`scale(${scale})`;
+  resizeCanvas();
 }
 window.addEventListener('resize',fitGame);
 window.addEventListener('orientationchange',()=>setTimeout(fitGame,50));
@@ -1826,12 +2140,13 @@ window.addEventListener('orientationchange',()=>setTimeout(fitGame,50));
 // 初期化
 try{
   const saved=localStorage.getItem('piyoRanking');
-  if(saved) ranking=JSON.parse(saved);
+  const list=saved?JSON.parse(saved):[];
+  if(Array.isArray(list)) ranking=list.filter(r=>r&&Number.isFinite(r.score)).slice(0,5);
 }catch(e){}
 reset();
 state='title';
-loop();
 fitGame();
+requestAnimationFrame(t=>{_lastTime=t;loop(t);});
 </script>
 </body>
 </html>
