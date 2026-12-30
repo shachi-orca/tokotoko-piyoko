@@ -64,6 +64,22 @@ canvas {
 #diveZone { display:none; flex:0 0 130px; }
 #diveZone.show { display:block; }
 #pauseZone { flex:0 0 90px; background:#546E7A; }
+#upZone,#downZone {
+  flex:0 0 100px; background:#1565C0; color:#fff;
+  font-size:15px; font-weight:bold; padding:26px 0;
+  border:none; border-right:2px solid rgba(255,255,255,0.15);
+  -webkit-user-select:none; user-select:none;
+}
+#controlBar button { white-space:nowrap; touch-action:none; }
+/* 縦持ちは画面が縮小されるぶん、ボタンを2段にして大きくする */
+@media (orientation:portrait) {
+  #controlBar { flex-wrap:wrap; }
+  #controlBar button { font-size:28px; padding:56px 0; }
+  #upZone,#downZone { flex-basis:165px; }
+  #diveZone { flex-basis:190px; }
+  #controlBar #pauseZone,#controlBar #titleZone { flex:1 0 50%; padding:30px 0; }
+  #touchHint { font-size:24px; }
+}
 #touchHint {
   color:rgba(255,255,255,0.4);
   font-size:12px; text-align:center;
@@ -76,12 +92,14 @@ canvas {
 <div id="gameWrapper">
   <canvas id="c" width="800" height="400"></canvas>
   <div id="controlBar">
-    <button id="jumpZone">👆 タップでジャンプ</button>
+    <button id="upZone">▲ 奥へ</button>
+    <button id="downZone">▼ 手前へ</button>
+    <button id="jumpZone">👆 ジャンプ</button>
     <button id="diveZone">🦅 急降下</button>
     <button id="pauseZone">⏸ 休憩</button>
     <button id="titleZone">🏠 タイトルへ</button>
   </div>
-  <div id="touchHint">タップ or スペースでジャンプ</div>
+  <div id="touchHint"></div>
 </div>
 </div>
 <!-- SPRITES:BEGIN -->
@@ -188,6 +206,118 @@ const ENEMY_SPEC={
   wilddog: {debut:7, y:284, w:36, h:26, speed:1.3},
   raptor:  {debut:8, y:218, w:34, h:20, speed:1.5},
 };
+// ── 3レーン ──────────────────────────────────
+// 0=奥 1=中央 2=手前。ゲームの計算はどのレーンも同じ800x400座標で行い、
+// 描くときだけレーンの奥行きに応じて拡大縮小する（laneTransform）
+const LANE_SCALE=[0.76,1,1.25], LANE_FRAMES=8, PLAYER_X=150, SPAWN_X=960;
+const STAGE_SIZE=[[24,30,280],[24,30,280],[28,32,278],[30,34,276],[38,38,272],[40,40,270],
+  [44,44,266],[44,44,266],[46,46,264],[46,46,264],[52,52,258]]; // 幅・高さ・接地時のy
+const OWL_SLOW=120, OWL_CHARM=90;
+let lane,laneF,waveCount; // lane：行き先のレーン、laneF：移動中の位置（小数）
+function moveLane(dir){
+  if(state!=='playing') return;
+  const next=Math.max(0,Math.min(2,lane+dir));
+  if(next===lane) return;
+  lane=next; sfx('lane'); if(!jumping) dust(3);
+}
+function inLane(o,reach=0.5){return Math.abs(laneF-o.lane)<reach;}
+// 敵を1フレーム進める。逃げ道の先読みでも同じ関数を使い、実際の動きと一致させる
+function advanceEnemy(o,cs,slowT,charmT,playerW){
+  if(o.type==='akuryo') return;
+  if(cs===6&&PLAYER_X+playerW<o.x&&o.x<PLAYER_X+180) o.sp=Math.max(0.4,o.sp-0.01);
+  let v=o.sp;
+  if(charmT>0&&o.x>PLAYER_X+playerW){ // 幻惑：前方の敵だけが後ずさりし、解けると元の速さに戻る
+    const k=Math.min(1,(OWL_CHARM-charmT)/15,charmT/15); v=v*(1-k)-2*k;
+  }
+  o.back=v<0;
+  o.x-=gameSpeed*v*(slowT>0?0.4:1);
+}
+// いまの状態から全部の敵をやり過ごせる手順を探し、最初の一手を返す（無ければnull）。
+// 4フレーム刻み・1段ジャンプのみ・当たり判定を少し広げて調べるので、見つかれば実際には余裕がある
+const PLAN_STEP=4, PLAN_MARGIN=10;
+function planEscape(enemies){
+  const cs=getStage(), [w,h,gy]=STAGE_SIZE[Math.min(10,cs+1)], g=DIFF[diffKey].gravity, curW=STAGE_SIZE[cs][0];
+  // 高さの推移：0番=接地、続いて通常ジャンプ、最後に現在の空中姿勢の続き
+  const ys=[Array(PLAN_STEP).fill(gy)], next=[0];
+  const addArc=(y,v)=>{
+    const first=ys.length, a=[];
+    while(true){y+=v;v+=g;if(y>=gy)break;a.push(y);}
+    while(!a.length||a.length%PLAN_STEP) a.push(gy);
+    for(let i=0;i<a.length;i+=PLAN_STEP){ys.push(a.slice(i,i+PLAN_STEP));next.push(ys.length);}
+    next[next.length-1]=0;
+    return first;
+  };
+  const jumpAt=addArc(gy,-12), start=jumping?addArc(py,pvy):0, A=ys.length;
+  // 各時刻・各レーンでプレイヤーの横位置に重なる敵
+  const sim=enemies.filter(o=>o.type!=='akuryo').map(o=>({...o})), near=[];
+  let slow=owlSlowmoTimer, charm=owlCharmTimer, wait=cs===7?owlChargeMax-owlCharge:Infinity;
+  for(let f=0;f<900;f++){
+    if(--wait<=0){slow=OWL_SLOW;charm=OWL_CHARM;wait=owlChargeMax;}
+    const row=[[],[],[]]; let left=false;
+    for(const o of sim){
+      advanceEnemy(o,cs,slow,charm,curW);
+      if(o.x+o.w<PLAYER_X-PLAN_MARGIN) continue;
+      left=true;
+      if(o.x<PLAYER_X+w+PLAN_MARGIN) row[o.lane].push(o.y,o.y+o.h);
+    }
+    if(slow>0) slow--; if(charm>0) charm--;
+    near.push(row);
+    if(!left&&near.length%PLAN_STEP===0) break;
+  }
+  const steps=Math.floor(near.length/PLAN_STEP);
+  const free=(t,l,a)=>{
+    if(t>=steps) return true;
+    for(let i=0;i<PLAN_STEP;i++){
+      const n=near[t*PLAN_STEP+i][l], y=ys[a][i];
+      for(let k=0;k<n.length;k+=2) if(y<n[k+1]&&y+h>n[k]) return false;
+    }
+    return true;
+  };
+  // 後ろから解く：ok[t][l*A+a]=時刻tにこの姿勢なら助かる
+  const ok=Array.from({length:steps+3},(_,t)=>new Uint8Array(3*A).fill(t>=steps?1:0));
+  const tryFrom=(t,l,a)=>{ // aはこの刻みで取る姿勢
+    if(!free(t,l,a)) return null;
+    if(ok[t+1][l*A+next[a]]) return 0;
+    const b=next[a];
+    for(const m of [l-1,l+1]) // レーン移動は2刻み。その間は両方のレーンが空いていること
+      if(m>=0&&m<3&&free(t,m,a)&&free(t+1,l,b)&&free(t+1,m,b)&&ok[t+2][m*A+next[b]]) return m-l;
+    return null;
+  };
+  const best=(t,l,a)=>{
+    let r=tryFrom(t,l,a); if(r!==null) return{move:r,jump:false};
+    if(a===0){r=tryFrom(t,l,jumpAt); if(r!==null) return{move:r,jump:true};}
+    return null;
+  };
+  for(let t=steps-1;t>0;t--) for(let l=0;l<3;l++) for(let a=0;a<A;a++) if(best(t,l,a)) ok[t][l*A+a]=1;
+  return best(0,lane,start);
+}
+// 1波ぶんの敵を作る。避けられない組み合わせなら作り直し、だめなら今回は出さない
+function spawnWave(cs){
+  const all=Object.keys(ENEMY_SPEC).filter(k=>cs>=ENEMY_SPEC[k].debut);
+  const p3=0.08+cs*0.025, p2=0.45, roll=Math.random();
+  let count=roll<p3?3:roll<p3+p2?2:1;
+  for(let tries=0;tries<6;tries++){
+    if(tries>=3) count=1;
+    // 立ち止まったままでは進めないよう、いまのレーンを狙うことが多い
+    const lanes=[0,1,2].sort(()=>Math.random()-0.5);
+    if(Math.random()<0.6){lanes.splice(lanes.indexOf(lane),1);lanes.unshift(lane);}
+    const wave=lanes.slice(0,count).map((l,i)=>{
+      const pool=all.filter(k=>k!==lastEnemyType), t=pool[Math.floor(Math.random()*pool.length)], sp=ENEMY_SPEC[t];
+      // 得点は1波につき1点（敵の数が増えても進化の速さを変えない）
+      return{x:SPAWN_X,y:sp.y,w:sp.w,h:sp.h,sp:sp.speed,type:t,lane:l,pt:i===0?1:0};
+    });
+    if(planEscape([...obstacles,...wave])){
+      obstacles.push(...wave); lastEnemyType=wave[0].type; waveCount++;
+      return true;
+    }
+  }
+  return false;
+}
+// 特殊能力の標的：同じレーンの敵を優先し、いなければ一番近い敵
+function pickTarget(range){
+  const c=obstacles.filter(o=>o.type!=='akuryo'&&px<o.x&&o.x<px+range);
+  return c.sort((a,b)=>(b.lane===lane)-(a.lane===lane)||a.x-b.x)[0];
+}
 const MISSION_POOL=[
   {text:'100m走り切ろう！',   check:g=>g.distance>=100},
   {text:'クローバー3個取ろう！',check:g=>g.cloverCount>=3},
@@ -225,7 +355,7 @@ let eagleCharge,eagleChargeMax=220,eagleStrikeTimer,eagleDiveActive,eagleDiveSpe
 let owlCharge,owlChargeMax=200,owlSlowmoTimer,owlWarningObs,owlCharmTimer,
     owlEyeFlash,owlPredictTimer,owlInkTimer;
 // 雷鳥
-let thunderCharge,thunderMax=200,thunderEffectTimer,thunderTargetX,lightningFlash,staticSparks;
+let thunderCharge,thunderMax=200,thunderEffectTimer,thunderTargetX,thunderTargetY,lightningFlash,staticSparks;
 // 不死鳥
 let phoenixLives,phoenixInvincible,phoenixReviveEffect,flameCharge,flameMax=180,
     flameEffectTimer,flameTargetX,flameTargetY,flameParticles;
@@ -258,7 +388,7 @@ function reset(){
   gameSpeed=d.speed; 
   const gravity=d.gravity;
   window._gravity=gravity;
-  px=60; pW=24; pH=30; py=GROUND-pH;
+  px=PLAYER_X; lane=1; laneF=1; waveCount=0; pW=24; pH=30; py=GROUND-pH;
   pvx=0; pvy=0; jumping=false; jumpCount=0; jumpTotal=0; spaceDown=false;
   score=0; distance=0; cloverCount=0; frame=0;
   spawnTimer=0; itemSpawnTimer=0; lastEnemyType=null;
@@ -271,7 +401,7 @@ function reset(){
   eagleImpactTimer=0; eagleWindParticles=[]; eagleLandingY=0; eagleFeathers=[];
   owlCharge=0; owlSlowmoTimer=0; owlWarningObs=null; owlCharmTimer=0;
   owlEyeFlash=0; owlPredictTimer=0; owlInkTimer=0;
-  thunderCharge=0; thunderEffectTimer=0; thunderTargetX=0; lightningFlash=0; staticSparks=[];
+  thunderCharge=0; thunderEffectTimer=0; thunderTargetX=0; thunderTargetY=LANE; lightningFlash=0; staticSparks=[];
   phoenixLives=2; phoenixInvincible=0; phoenixReviveEffect=0; flameCharge=0;
   flameEffectTimer=0; flameTargetX=0; flameTargetY=310; flameParticles=[];
   akuryoTimer=0; akuryoHitFlash=0; akuryoKills=0;
@@ -294,7 +424,9 @@ function doJump(){
 function startDive(){
   if(state==='playing' && getStage()===6 && jumping && !eagleDiveActive){
     eagleDiveActive=true; eagleDiveSpeed=18;
+    return true;
   }
+  return false;
 }
 function setPaused(on){
   if(on&&state==='playing') state='paused';
@@ -309,9 +441,12 @@ document.addEventListener('keydown',e=>{
     else if(e.key==='ArrowDown') menuIndex=(menuIndex+1)%MENU_ITEMS.length;
     else if(e.key===' '||e.key==='Enter'){e.preventDefault();titleSelect();}
   } else if(state==='playing'){
-    if(e.key===' '){e.preventDefault();spaceDown=true;doJump();}
+    if(e.key===' '||e.key.startsWith('Arrow')) e.preventDefault();
+    if(e.repeat) return; // 長押しで多段ジャンプやレーン移動を使い切らない
+    if(e.key===' '){spaceDown=true;doJump();}
+    else if(e.key==='ArrowUp'||e.key==='w'||e.key==='W') moveLane(-1);
     else if(e.key==='ArrowDown'||e.key==='s'||e.key==='S'){
-      startDive();
+      if(!startDive()) moveLane(1); // 鷲の空中だけは急降下
     } else if(e.key==='p'||e.key==='P'||e.key==='Escape') setPaused(true);
   } else if(state==='paused'){
     if(e.key===' '||e.key==='Enter'||e.key==='p'||e.key==='P'||e.key==='Escape'){e.preventDefault();setPaused(false);}
@@ -337,11 +472,30 @@ function getCanvasPos(e){
     y:(cy-rect.top)*(H/rect.height)
   };
 }
+// プレイ中は上下スワイプでレーン移動、指を離した時点でスワイプしていなければジャンプ
+const SWIPE_PX=28;
+let swipe=null;
 canvas.addEventListener('touchstart',e=>{
   e.preventDefault();
   const p=getCanvasPos(e);
-  handleTap(p.x,p.y);
+  if(state==='playing'){const t=e.changedTouches[0]; swipe={id:t.identifier,y:t.clientY,moved:false};}
+  else{swipe=null; handleTap(p.x,p.y);}
 },{passive:false});
+canvas.addEventListener('touchmove',e=>{
+  e.preventDefault();
+  if(!swipe) return;
+  for(const t of e.changedTouches){
+    if(t.identifier!==swipe.id) continue;
+    const dy=t.clientY-swipe.y;
+    if(Math.abs(dy)>=SWIPE_PX){moveLane(Math.sign(dy)); swipe.y=t.clientY; swipe.moved=true;}
+  }
+},{passive:false});
+canvas.addEventListener('touchend',e=>{
+  if(!swipe||![...e.changedTouches].some(t=>t.identifier===swipe.id)) return;
+  if(!swipe.moved&&state==='playing') doJump();
+  swipe=null;
+});
+canvas.addEventListener('touchcancel',()=>{swipe=null;});
 canvas.addEventListener('mousedown',e=>{
   const p=getCanvasPos(e);
   handleTap(p.x,p.y);
@@ -357,6 +511,8 @@ titleZoneEl.addEventListener('mousedown',e=>{e.preventDefault();if(state==='play
 const diveZoneEl=document.getElementById('diveZone');
 const pauseZoneEl=document.getElementById('pauseZone');
 for(const ev of ['touchstart','mousedown']){
+  document.getElementById('upZone').addEventListener(ev,e=>{e.preventDefault();moveLane(-1);},{passive:false});
+  document.getElementById('downZone').addEventListener(ev,e=>{e.preventDefault();moveLane(1);},{passive:false});
   diveZoneEl.addEventListener(ev,e=>{e.preventDefault();startDive();},{passive:false});
   pauseZoneEl.addEventListener(ev,e=>{e.preventDefault();setPaused(state==='playing');},{passive:false});
 }
@@ -433,15 +589,11 @@ function update(){
   }
 
   // サイズ
-  const sizeMap={
-    10:[52,52,258],9:[46,46,264],8:[46,46,264],
-    7:[44,44,266], 6:[44,44,266],5:[40,40,270],
-    4:[38,38,272], 3:[30,34,276],2:[28,32,278],
-    1:[24,30,280], 0:[24,30,280]
-  };
-  const sz=sizeMap[cs]||[24,30,280];
-  pW=sz[0]; pH=sz[1];
-  const groundY=sz[2];
+  const groundY=STAGE_SIZE[cs][2];
+  pW=STAGE_SIZE[cs][0]; pH=STAGE_SIZE[cs][1];
+
+  // レーン移動
+  laneF+=Math.max(-1/LANE_FRAMES,Math.min(1/LANE_FRAMES,lane-laneF));
 
   // 物理
   if(jumping){
@@ -455,15 +607,15 @@ function update(){
   // クローバー
   itemSpawnTimer++;
   if(itemSpawnTimer>150+Math.random()*100){
-    items.push({x:W,y:180+Math.random()*70,w:20,h:20});
+    items.push({x:SPAWN_X,y:180+Math.random()*70,w:20,h:20,lane:Math.floor(Math.random()*3)});
     itemSpawnTimer=0;
   }
   items=items.filter(it=>{
     it.x-=gameSpeed;
-    if(px<it.x+it.w&&px+pW>it.x&&py<it.y+it.h&&py+pH>it.y){
+    if(inLane(it,0.7)&&px<it.x+it.w&&px+pW>it.x&&py<it.y+it.h&&py+pH>it.y){
       score+=3; cloverCount++;
       burst(it.x+10,it.y+10,10,['#FFD54F','#AED581','#FFFFFF'],4,0.1,3);
-      popups.push([it.x+10,it.y-6,'+3','#FFF59D',40]); sfx('item');
+      popups.push([...laneScreen(it.x+10,it.y-6,it.lane),'+3','#FFF59D',40]); sfx('item');
       return false;
     }
     return it.x>-30;
@@ -480,15 +632,9 @@ function update(){
   const airtime=2*12/d.gravity; // 1回のジャンプの滞空フレーム数の目安
   const safetyMult=jumpLimitNow===1?1.7:jumpLimitNow===2?1.25:1.0;
   interval=Math.max(interval,airtime*safetyMult);
-  if(spawnTimer>interval){
+  if(spawnTimer>interval&&owlCharmTimer<=0){
     spawnTimer=0;
-    // 直近の敵タイプは連続させない（同じ敵が続く単調さを避けつつランダム性は維持）
-    const pool=Object.keys(ENEMY_SPEC).filter(k=>cs>=ENEMY_SPEC[k].debut && k!==lastEnemyType);
-    const finalPool=pool.length?pool:Object.keys(ENEMY_SPEC).filter(k=>cs>=ENEMY_SPEC[k].debut);
-    const t=finalPool[Math.floor(Math.random()*finalPool.length)]||'rock';
-    const sp=ENEMY_SPEC[t];
-    obstacles.push({x:W,y:sp.y,w:sp.w,h:sp.h,sp:sp.speed,type:t});
-    lastEnemyType=t;
+    if(!spawnWave(cs)) spawnTimer=interval-12; // 避けられる配置が無ければ少し待って作り直す
   }
 
   // 悪霊鴉ボス（不死鳥ステージ限定・その場ホバー型）
@@ -497,7 +643,7 @@ function update(){
     if(!hasBoss){
       akuryoTimer++;
       if(akuryoTimer>180){
-        obstacles.push({x:px+310,y:80,w:84,h:72,sp:0.0,type:'akuryo',hp:2});
+        obstacles.push({x:px+310,y:80,w:84,h:72,sp:0.0,type:'akuryo',hp:2,lane:1});
         akuryoTimer=0;
       }
     }
@@ -516,9 +662,6 @@ function update(){
       ftr[0]+=ftr[2]; ftr[1]+=ftr[3]; ftr[3]+=0.45; ftr[2]*=0.98; ftr[4]+=0.2; ftr[6]--;
       return ftr[6]>0 && ftr[1]<=H;
     });
-    for(const obs of obstacles){
-      if(px+pW<obs.x && obs.x<px+180) obs.sp=Math.max(0.4,obs.sp-0.01);
-    }
     if(eagleCharge>=eagleChargeMax){
       obstacles=obstacles.filter(o=>!(px<o.x&&o.x<px+400));
       eagleCharge=0; eagleStrikeTimer=30; addShake(8); sfx('blast');
@@ -547,17 +690,12 @@ function update(){
 
   // フクロウ固有（危険予知・スロー・幻惑）
   if(cs===7){
-    if(owlCharge<owlChargeMax) owlCharge++;
+    owlCharge++;
     const visible=obstacles.filter(o=>o.x>px);
     owlWarningObs=visible.length? visible.reduce((a,b)=>a.x<b.x?a:b) : null;
     owlPredictTimer=(owlPredictTimer+1)%20;
     if(owlCharge>=owlChargeMax){
-      owlSlowmoTimer=120; owlCharmTimer=90; owlCharge=0; owlEyeFlash=20;
-    }
-    if(owlSlowmoTimer>0) owlSlowmoTimer--;
-    if(owlCharmTimer>0){
-      for(const obs of obstacles) obs.sp=Math.max(-2.0,obs.sp-0.15);
-      owlCharmTimer--;
+      owlSlowmoTimer=OWL_SLOW; owlCharmTimer=OWL_CHARM; owlCharge=0; owlEyeFlash=20;
     }
     if(owlEyeFlash>0) owlEyeFlash--;
   }
@@ -575,13 +713,12 @@ function update(){
     }
     staticSparks=staticSparks.filter(sp=>{ sp[0]+=sp[4]; sp[1]+=sp[5]; sp[2]--; return sp[2]>0; });
     if(thunderCharge>=thunderMax){
-      for(const obs of obstacles){
-        if(px<obs.x&&obs.x<px+300){
-          thunderTargetX=obs.x+obs.w/2; thunderEffectTimer=15; lightningFlash=3; addShake(10); sfx('blast');
-          obstacles=obstacles.filter(o=>o!==obs);
-          thunderCharge=0; staticSparks=[];
-          break;
-        }
+      const obs=pickTarget(300);
+      if(obs){
+        [thunderTargetX,thunderTargetY]=toPlayerLane(obs.x+obs.w/2,LANE,obs.lane);
+        thunderEffectTimer=15; lightningFlash=3; addShake(10); sfx('blast');
+        obstacles=obstacles.filter(o=>o!==obs);
+        thunderCharge=0; staticSparks=[];
       }
     }
   } else { staticSparks=[]; }
@@ -597,16 +734,16 @@ function update(){
   if(cs===10 && flameCharge>=flameMax){
     const boss=obstacles.find(o=>o.type==='akuryo');
     let target=boss;
-    if(!target) target=obstacles.find(o=>px<o.x&&o.x<px+350);
+    if(!target) target=pickTarget(350);
     if(target){
-      flameTargetX=target.x+target.w/2; flameTargetY=target.y+target.h/2; flameEffectTimer=20; addShake(10); sfx('blast');
+      [flameTargetX,flameTargetY]=toPlayerLane(target.x+target.w/2,target.y+target.h/2,target.lane); flameEffectTimer=20; addShake(10); sfx('blast');
       flameCharge=0;
       if(target.type==='akuryo'){
         target.hp--; akuryoHitFlash=14;
         if(target.hp<=0){
           obstacles=obstacles.filter(o=>o!==target);
           score+=10; akuryoKills++;
-          popups.push([flameTargetX,target.y,'☠ 撃破！ +10','#FF1744',70]);
+          popups.push([...laneScreen(target.x+target.w/2,target.y,target.lane),'☠ 撃破！ +10','#FF1744',70]);
         }
       } else {
         obstacles=obstacles.filter(o=>o!==target);
@@ -623,15 +760,14 @@ function update(){
   if(phoenixReviveEffect>0) phoenixReviveEffect--;
 
   // 障害物移動・衝突判定
-  const slowFactor=(cs===7&&owlSlowmoTimer>0)?0.4:1.0;
   const survivors=[];
   for(const obs of obstacles){
-    obs.x-=gameSpeed*obs.sp*slowFactor;
-    if(obs.x+obs.w<0){
-      score++; if(score%5===0) gameSpeed+=0.4;
+    advanceEnemy(obs,cs,owlSlowmoTimer,owlCharmTimer,pW);
+    if(obs.x+obs.w<-60){
+      if(obs.pt){score++; if(score%5===0) gameSpeed+=0.4;}
       continue; // 画面外へ消える
     }
-    const hit=px<obs.x+obs.w&&px+pW>obs.x&&py<obs.y+obs.h&&py+pH>obs.y;
+    const hit=inLane(obs)&&px<obs.x+obs.w&&px+pW>obs.x&&py<obs.y+obs.h&&py+pH>obs.y;
     if(!hit){ survivors.push(obs); continue; }
     const isBoss=(obs.type==='akuryo');
     if(phoenixInvincible>0){
@@ -651,6 +787,8 @@ function update(){
     }
   }
   obstacles=survivors;
+  if(owlSlowmoTimer>0) owlSlowmoTimer--;
+  if(owlCharmTimer>0) owlCharmTimer--;
 
   // ポップアップ更新
   popups=popups.filter(pp=>{ pp[1]-=1.3; pp[4]--; return pp[4]>0; });
@@ -711,7 +849,7 @@ function ungrade(c){return c.map((v,i)=>Math.min(255,v*255/pal.grade[i]));}
 // 景色の配置（固定シードなので毎回同じ・状態を持たない）
 function seeded(seed){return()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};}
 const rnd=seeded(20260);
-const DECOR=Array.from({length:62},()=>({z:1.5+rnd()*5.8,u:rnd(),kind:rnd(),v:rnd(),size:0.8+rnd()*0.55})).sort((a,b)=>b.z-a.z);
+const DECOR=Array.from({length:62},()=>({z:1.75+rnd()*5.6,u:rnd(),kind:rnd(),v:rnd(),size:0.8+rnd()*0.55})).sort((a,b)=>b.z-a.z);
 const DECOR_FAR=DECOR.filter(d=>d.z>4), DECOR_MID=DECOR.filter(d=>d.z<=4&&d.z>2.5), DECOR_NEAR=DECOR.filter(d=>d.z<=2.5);
 const FRONT=Array.from({length:10},()=>({z:0.55+rnd()*0.06,u:rnd(),kind:rnd(),v:rnd(),size:0.8+rnd()*0.35})).sort((a,b)=>b.z-a.z);
 const STARS=Array.from({length:60},()=>[rnd()*W,rnd()*190,0.6+rnd()*1.2,rnd()*6]);
@@ -765,6 +903,19 @@ function drawFx(){
   ctx.globalAlpha=1;
 }
 
+// レーンの奥行きに合わせた描画。L は 0〜2 の小数でもよい
+function laneScale(L){const i=Math.min(1,Math.floor(L));return LANE_SCALE[i]+(LANE_SCALE[i+1]-LANE_SCALE[i])*(L-i);}
+function laneY(L){const hz=horizonY();return hz+(LANE-hz)*laneScale(L);}
+function laneScreen(x,y,L){const s=laneScale(L);return[W/2+(x-W/2)*s,laneY(L)+(y-LANE)*s];}
+function toPlayerLane(x,y,L){ // 別レーンの位置を、プレイヤーのレーンの座標で表す
+  const [sx,sy]=laneScreen(x,y,L), s=laneScale(laneF);
+  return[W/2+(sx-W/2)/s,LANE+(sy-laneY(laneF))/s];
+}
+function onLane(L,fn){
+  const s=laneScale(L);
+  ctx.save(); ctx.translate(W/2,laneY(L)); ctx.scale(s,s); ctx.translate(-W/2,-LANE);
+  fn(); ctx.restore();
+}
 function horizonY(){return REDUCED_MOTION?HORIZON:HORIZON-Math.min(30,camLift*0.17);}
 function drawBg(cs,s){
   const next=choosePalette(cs,s);
@@ -801,9 +952,9 @@ function drawBg(cs,s){
   drawHaze(haze,hz-26,hz+6,0,0.3); drawHaze(haze,hz+6,hz+44,0.3,0);
   for(const d of DECOR_MID) drawDecor(d,hz,hgt);
   drawHaze(haze,hz-40,hz+12,0,0.18); drawHaze(haze,hz+12,hz+60,0.18,0);
-  drawStrip('fringe',worldScroll+W/2,hz+hgt/1.2+2,50/1.2,W/2);
+  drawStrip('fringe',worldScroll+W/2,hz+hgt/ROAD_FAR+2,50/ROAD_FAR,W/2);
   for(const d of DECOR_NEAR) drawDecor(d,hz,hgt);
-  drawStrip('fringe',worldScroll+W/2+190,hz+hgt/0.85+3,50/0.85,W/2);
+  drawStrip('fringe',worldScroll+W/2+190,hz+hgt/ROAD_NEAR+3,50/ROAD_NEAR,W/2);
   // 時間帯の色
   if(Math.min(...pal.grade)<254){
     ctx.globalCompositeOperation='multiply'; ctx.fillStyle=rgb(pal.grade);
@@ -824,7 +975,7 @@ function drawStrip(name,scroll,y,unit,cx=0){
   for(;x<W+24;x+=w) ctx.drawImage(t.img,x,y-t.ay*k,w+0.5,t.h*k);
 }
 // 地面を1段ずつ、奥行きに応じた縮尺で描く（草地と道はどちらも真上から見た素材）
-const TURF_W=512, TURF_D=256, TEX=2.5, DEPTH=300, ROAD_NEAR=0.85, ROAD_FAR=1.2;
+const TURF_W=512, TURF_D=256, TEX=2.5, DEPTH=300, ROAD_NEAR=0.68, ROAD_FAR=1.58;
 function drawGround(hz,hgt,M,haze){
   ctx.fillStyle='#5C9A40'; ctx.fillRect(-M,hz,W+M*2,H-hz+M);
   const road=scenery.dirt;
@@ -834,8 +985,8 @@ function drawGround(hz,hgt,M,haze){
       const s=(y-hz)/hgt, z=1/s, dz=z-1/(s+step/hgt), isRoad=road&&z>ROAD_NEAR&&z<=ROAD_FAR;
       const need=TEX/(s*renderScale);
       const [tex,div,reps]=isRoad?[road.img,1,1]:turfMips[need>3.4?2:need>1.7?1:0];
-      const px=TEX/div, tw=TURF_W*reps, sh=Math.max(1,Math.min(tex.height,dz*DEPTH*px));
-      const v=isRoad?(z-ROAD_NEAR)*DEPTH:(z*DEPTH)%TURF_D;
+      const px=TEX/div, tw=TURF_W*reps, roadPx=tex.height/(ROAD_FAR-ROAD_NEAR), sh=Math.max(1,Math.min(tex.height,isRoad?dz*roadPx:dz*DEPTH*px));
+      const v=isRoad?(z-ROAD_NEAR)*roadPx/px:(z*DEPTH)%TURF_D;
       const sv=Math.max(0,Math.min(tex.height-sh,v*px-sh));
       const left=worldScroll+W/2-(W/2+M)/s, right=worldScroll+W/2+(W/2+M)/s;
       for(let u=Math.floor(left/tw)*tw;u<right;u+=tw)
@@ -992,7 +1143,7 @@ function drawEnemySolid(o){
       ctx.fillStyle=g; ctx.fillRect(cx-52,y-52,104,104);
     }
     // フクロウの幻惑で後ずさりする間は振り向いて逃げる
-    if(drawSprite(sp.key,frame/3+o.phase,o.x+o.w/2,y,{scale:sp.scale,mid:sp.mid,flip:o.sp<0})) return;
+    if(drawSprite(sp.key,frame/3+o.phase,o.x+o.w/2,y,{scale:sp.scale,mid:sp.mid,flip:o.back})) return;
   }
   drawSolid(o.x+o.w/2,o.y+o.h/2,2.5,()=>drawEnemy(o));
 }
@@ -1040,6 +1191,7 @@ function tone(f0,f1,dur,type,vol,delay){
 function sfx(n){
   if(n==='jump') tone(420,820,0.13,'triangle',0.12);
   else if(n==='item'){tone(880,890,0.08,'square',0.04);tone(1320,1330,0.14,'square',0.04,0.07);}
+  else if(n==='lane') tone(300,460,0.07,'sine',0.08);
   else if(n==='land') tone(170,70,0.08,'sine',0.12);
   else if(n==='evolve') [523,659,784,1047].forEach((f,i)=>tone(f,f*1.01,0.22,'triangle',0.11,i*0.08));
   else if(n==='blast'){tone(320,45,0.35,'sawtooth',0.09);tone(90,35,0.4,'sine',0.18);}
@@ -1917,20 +2069,25 @@ function drawTitle(){
 }
 
 // ── プレイ中描画 ──────────────────────────────
-function drawPlaying(){
-  const cs=getStage();
-  const skin=SKINS[skinKey];
-  beginCamera();
-  drawBg(cs,score);
-
-  // 接地影
-  for(const it of items) groundShadow(it.x+11,it.y+22,20);
-  for(const o of obstacles) if(o.type!=='akuryo') groundShadow(o.x+o.w/2,o.y+o.h,o.w);
-  groundShadow(px+pW/2,py+pH,pW);
-
-  // クローバー
-  for(const it of items) drawSpinClover(it);
-
+// レーンの区切り（道と一緒に流れる破線）と、いまいるレーンの淡い明かり
+function drawLaneGuides(){
+  const hz=horizonY(), hgt=LANE-hz, y=laneY(laneF)+2, s=laneScale(laneF), h=13*s;
+  const g=ctx.createLinearGradient(0,y-h,0,y+h);
+  g.addColorStop(0,'rgba(255,244,200,0)'); g.addColorStop(0.5,'rgba(255,244,200,0.30)'); g.addColorStop(1,'rgba(255,244,200,0)');
+  ctx.fillStyle=g; ctx.fillRect(-24,y-h,W+48,h*2);
+  ctx.fillStyle='rgba(255,250,230,0.5)';
+  for(const i of [0,1]){
+    const k=(LANE_SCALE[i]+LANE_SCALE[i+1])/2, ly=hz+hgt*k+3, gap=90*k, from=W/2-(worldScroll+W/2)*k;
+    for(let x=((from%gap)+gap)%gap-gap-24;x<W+24;x+=gap) ctx.fillRect(x,ly,36*k,2*k);
+  }
+}
+function drawOwlWarning(o){
+  ctx.fillStyle='#FFEA00'; ctx.font='bold 16px sans-serif'; ctx.textAlign='center';
+  ctx.fillText('⚠',o.x+o.w/2,o.y-18); ctx.textAlign='left';
+  ctx.strokeStyle='#FF4444'; ctx.lineWidth=2; ctx.strokeRect(o.x-3,o.y-3,o.w+6,o.h+6);
+}
+// プレイヤーのレーンの座標で描く演出（粒子・ビーム・衝撃波）
+function drawPlayerEffects(cs){
   // 鷲：風パーティクル・舞う羽根
   for(const p of eagleWindParticles){
     if(p[2]>0){ ctx.fillStyle=p[6]; ctx.beginPath(); ctx.arc(p[0],p[1],p[2]/2,0,Math.PI*2); ctx.fill(); }
@@ -1945,43 +2102,9 @@ function drawPlaying(){
     if(p[2]>0){ ctx.fillStyle=p[6]; ctx.beginPath(); ctx.arc(p[0],p[1],p[2]/2,0,Math.PI*2); ctx.fill(); }
   }
 
-  // フクロウ：スローモーション演出
-  if(cs===7 && owlSlowmoTimer>0){
-    const a=owlSlowmoTimer/120;
-    ctx.strokeStyle=a>0.5?'#1A237E':'#283593'; ctx.lineWidth=Math.max(2,a*8);
-    ctx.strokeRect(0,0,W,H);
-    ctx.fillStyle='#7C4DFF'; ctx.font='bold 16px sans-serif'; ctx.textAlign='center';
-    ctx.fillText('⏱ SLOW TIME ⏱',W/2,60);
-    ctx.textAlign='left';
-  }
-  if(cs===7 && owlCharmTimer>0){
-    ctx.fillStyle='#E040FB'; ctx.font='bold 14px sans-serif'; ctx.textAlign='center';
-    ctx.fillText('✦ 幻惑の眼光！ ✦',W/2,85);
-    ctx.textAlign='left';
-  }
-  // 雷鳥：フルチャージ画面枠フラッシュ
-  if(cs===9 && thunderCharge>=thunderMax && Math.floor(frame/3)%2===0){
-    ctx.strokeStyle='#00E5FF'; ctx.lineWidth=4; ctx.strokeRect(0,0,W,H);
-  }
-
-  // 障害物（敵キャラ）
-  for(const obs of obstacles) drawEnemySolid(obs);
-  if(cs===7 && owlWarningObs && owlPredictTimer<10){
-    const wo=owlWarningObs, mx=wo.x+wo.w/2;
-    ctx.fillStyle='#FFEA00'; ctx.font='bold 16px sans-serif'; ctx.textAlign='center';
-    ctx.fillText('⚠',mx,wo.y-18);
-    ctx.textAlign='left';
-    ctx.strokeStyle='#FF4444'; ctx.lineWidth=2;
-    ctx.strokeRect(wo.x-3,wo.y-3,wo.w+6,wo.h+6);
-  }
-
-  // プレイヤー（たまご状態は上下動なしで滑らかにスライド）
-  const bounce=(jumping||cs===0)?0:Math.sin(frame*0.3)*2;
-  drawPlayer(cs,skin,bounce);
-
   // 雷鳥：電撃ビーム演出
   if(thunderEffectTimer>0){
-    const lx1=px+pW,ly1=py+pH/2, lx2=thunderTargetX, ly2=310;
+    const lx1=px+pW,ly1=py+pH/2, lx2=thunderTargetX, ly2=thunderTargetY;
     const mx=(lx1+lx2)/2;
     const segs=[[-4,0,'#00E5FF',2],[4,0,'#40C4FF',2],[0,0,'#FFFFFF',5]];
     for(const[ox,oy,col,wv] of segs){
@@ -2026,18 +2149,58 @@ function drawPlaying(){
       ctx.beginPath(); ctx.moveTo(fx2,fy2); ctx.lineTo(fx2+Math.cos(ba)*blen,fy2+Math.sin(ba)*blen*0.6); ctx.stroke();
     }
   }
-  if(phoenixReviveEffect>0){
-    ctx.fillStyle='#FFEA00'; ctx.font='bold 20px sans-serif'; ctx.textAlign='center';
-    ctx.fillText(phoenixLives>0?'不死鳥、蘇る！':'最後の炎！',W/2,150);
-    ctx.textAlign='left';
-  }
   if(phoenixInvincible>0 && Math.floor(phoenixInvincible/5)%2===0){
     const fs=30+Math.abs(Math.sin(frame*0.16)*4)*2;
     ctx.strokeStyle='#FFEA00'; ctx.lineWidth=3;
     ctx.beginPath(); ctx.ellipse(px+pW/2,py+pH/2,26+fs,26+fs,0,0,Math.PI*2); ctx.stroke();
   }
-
   drawFx();
+}
+function drawPlaying(){
+  const cs=getStage();
+  const skin=SKINS[skinKey];
+  beginCamera();
+  drawBg(cs,score);
+  drawLaneGuides();
+
+  // フクロウ：スローモーション演出
+  if(cs===7 && owlSlowmoTimer>0){
+    const a=owlSlowmoTimer/120;
+    ctx.strokeStyle=a>0.5?'#1A237E':'#283593'; ctx.lineWidth=Math.max(2,a*8);
+    ctx.strokeRect(0,0,W,H);
+    ctx.fillStyle='#7C4DFF'; ctx.font='bold 16px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('⏱ SLOW TIME ⏱',W/2,60);
+    ctx.textAlign='left';
+  }
+  if(cs===7 && owlCharmTimer>0){
+    ctx.fillStyle='#E040FB'; ctx.font='bold 14px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('✦ 幻惑の眼光！ ✦',W/2,85);
+    ctx.textAlign='left';
+  }
+  // 雷鳥：フルチャージ画面枠フラッシュ
+  if(cs===9 && thunderCharge>=thunderMax && Math.floor(frame/3)%2===0){
+    ctx.strokeStyle='#00E5FF'; ctx.lineWidth=4; ctx.strokeRect(0,0,W,H);
+  }
+
+  // 奥のレーンから順に描く。同じレーンではアイテム→敵→プレイヤーの順
+  const bounce=(jumping||cs===0)?0:Math.sin(frame*0.3)*2; // たまごは上下動なしで滑らかにスライド
+  const things=[
+    ...items.map(it=>[it.lane,()=>{groundShadow(it.x+11,it.y+22,20);drawSpinClover(it);}]),
+    ...obstacles.map(o=>[o.lane,()=>{
+      if(o.type!=='akuryo') groundShadow(o.x+o.w/2,o.y+o.h,o.w);
+      drawEnemySolid(o);
+      if(cs===7&&o===owlWarningObs&&owlPredictTimer<10) drawOwlWarning(o);
+    }]),
+    [laneF,()=>{groundShadow(px+pW/2,py+pH,pW);drawPlayer(cs,skin,bounce);}],
+  ].sort((a,b)=>a[0]-b[0]);
+  for(const [L,draw] of things) onLane(L,draw);
+  onLane(laneF,()=>drawPlayerEffects(cs));
+  if(phoenixReviveEffect>0){
+    ctx.fillStyle='#FFEA00'; ctx.font='bold 20px sans-serif'; ctx.textAlign='center';
+    ctx.fillText(phoenixLives>0?'不死鳥、蘇る！':'最後の炎！',W/2,150);
+    ctx.textAlign='left';
+  }
+
   drawForeground();
   ctx.restore(); // カメラここまで（以降のUIは揺らさない）
 
@@ -2187,8 +2350,9 @@ function drawHowTo(){
   ctx.fillStyle='#00838F'; ctx.font='bold 18px sans-serif'; ctx.textAlign='center';
   ctx.fillText('📖 遊び方解説',W/2,50);
   const guide=[
-    ['たまご〜にわとり','1回ジャンプのみ'],
-    ['鷲（スコア25〜）','2段ジャンプ＋↓キー／急降下ボタン'],
+    ['レーン移動','↑↓キー / 上下スワイプ / ▲▼ボタン（3レーン）'],
+    ['ジャンプ','Space / タップ（たまご〜にわとりは1回だけ）'],
+    ['鷲（スコア25〜）','2段ジャンプ＋空中で↓キー／急降下ボタン'],
     ['フクロウ（30〜）','スローモーション＋幻惑'],
     ['雷鳥（40〜）','3段ジャンプ＋電撃'],
     ['不死鳥（45〜）','炎ビーム＋2回復活'],
@@ -2201,9 +2365,9 @@ function drawHowTo(){
   ctx.textAlign='left';
   for(let i=0;i<guide.length;i++){
     ctx.fillStyle='#00838F'; ctx.font='bold 12px sans-serif';
-    ctx.fillText(`【${guide[i][0]}】`,90,88+i*27);
+    ctx.fillText(`【${guide[i][0]}】`,90,84+i*25.5);
     ctx.fillStyle='#333'; ctx.font='12px sans-serif';
-    ctx.fillText(guide[i][1],290,88+i*27);
+    ctx.fillText(guide[i][1],290,84+i*25.5);
   }
   ctx.fillStyle='#333'; ctx.font='bold 13px sans-serif'; ctx.textAlign='center';
   ctx.fillText('【 B / ESC / タップ 】で戻る',W/2,365);
@@ -2232,7 +2396,7 @@ function roundRect(x,y,w,h,r){
 const touchHintEl=document.getElementById('touchHint');
 const TOUCH_HINTS={
   title:'メニューをタップして選択',
-  playing:'タップ or スペースでジャンプ',
+  playing:'↑↓ / 上下スワイプでレーン移動　Space / タップでジャンプ',
   gameover:'ボタンをタップして選択',
   howto:'タップで戻る',
   paused:'タップで再開',
