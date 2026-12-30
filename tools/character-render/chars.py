@@ -90,9 +90,10 @@ def nanairo():
     pr+=mir(lambda s:P((0,s*.12,.44),(.02,s*.12,.3),.1,.05,'#5A35FF',k=.05,fur=.04,flow=(0,0,-1)))
     plumage(pr,3800,.07,colfn=lambda p,n,c:rainbow((1.22-p[:,2]-p[:,0]*.25)/.95),m=m)
     for s in(1,-1):
-        S,E,W,T=V(.1,s*.22,.82),V(.0,s*.42,1.1),V(.12,s*.62,1.42),V(.04,s*.74,1.66); n=20; t=np.linspace(0,1,n); path=lambda q:np.stack([np.interp(q,[0,.33,.7,1],[a[i] for a in(S,E,W,T)]) for i in range(3)],1); nr=nrm(np.cross(V(-1,0,-.3),nrm(W-S))*s)*s; nr=nr if nr[1]*s>0 else -nr
+        S,E,W,T=V(.1,s*.22,.82),V(.0,s*.42,1.1),V(.12,s*.62,1.42),V(.04,s*.74,1.66); n=20; t=np.linspace(0,1,n); path=lambda q:np.stack([np.interp(q,[0,.33,.7,1],[a[i] for a in(S,E,W,T)]) for i in range(3)],1); nr=nrm(np.cross(V(-1,0,-.3),nrm(W-S))*s)*s; nr=nr if nr[1]*s>0 else -nr; K.GROUP='w+' if s>0 else 'w-'; K.PIV[K.GROUP]=S
         solid([P(S,E,.05,.045,RB[4],k=.05),P(E,W,.045,.035,RB[3],k=.05),P(W,T,.035,.012,RB[2],k=.05)],m,60)
         for r,(L,k) in enumerate([(.72,0),(.42,.02),(.24,.035),(.12,.05)]): d=nrm(V(-1,s*.1,-.35)+t[:,None]**2*V(.25,s*.45,1.7)); cc=rainbow((1-t)*.75+.07*r); feathers(path(t)+nr*k,d,np.tile(nr,(n,1)),L*(.8+.3*t),np.full(n,.055-.007*r),cc,rainbow(np.clip((1-t)*.75+.25,0,1)),.12,m,12)
+    K.GROUP=None
     for i,c in enumerate(RB): a=(i-3)/3; feathers(V(-.4,.03*a,.62)[None],V(-1,a*.2,.1+.55*a)[None],V(-.1,SIDE(),.3)[None],np.array([1.0-.12*abs(a)]),np.array([.075]),lin(c),lin(RB[(i+2)%7]),.1,m,16,curl=.25*SIDE())
     for i in range(5): feathers(V(.32-.03*i,0,1.2)[None],V(-.35-.2*i,0,1)[None],V(-1,0,-.3)[None],np.array([.26]),np.array([.022]),lin(RB[(i*2)%7]),lin(RB[(i*2+1)%7]),-.35,m)
     for s in(1,-1): eye((.42,s*.13,1.1),.042,(.5,s,.08),'#3a1206',.6)
@@ -106,7 +107,13 @@ def raichou():
     raptorbird('#12398F','#1B57C4',('#0B2266','#1546B0','#2B7DE8'),'#CFEFFF',L=.95,eyec='#FFE100',bk='#FFC21A',bktip='#8a5200',m=m,mc=m,tipc='#4FD8FF',tailc='#0E2C86',legc='#E9B52C',emitEye=1.5)
     for i,(x,z,l) in enumerate([(.46,1.24,.42),(.40,1.24,.36),(.34,1.2,.3)]): feathers(V(x,0,z)[None],V(-.9,0,.75-.2*i)[None],V(-.6,0,-1)[None],np.array([l]),np.array([.035]),lin('#FFD400'),lin('#FFF59D'),.25,mat('crest',.4,emit=.9))
     for s in(1,-1):
+        K.GROUP='w+' if s>0 else 'w-'
         for a,b in[((.1,s*.5,1.45),(-.65,s*.55,1.0)),((.18,s*.7,1.65),(-.6,s*.95,1.75)),((-.1,s*.3,.75),(-.95,s*.3,.62))]: q=bolt(a,b,9,.045,.0085,'#7FE9FF',gl); bolt(q[4],q[4]+V(-.12,0,-.22),5,.03,.005,'#D8FAFF',gl)
+    K.GROUP=None
+def flames(p,pts,cols,r,m):
+    for g,k in(('w+',p[:,1]>.24),('w-',p[:,1]<-.24),(None,np.abs(p[:,1])<=.24)):
+        with K.grp(g):
+            if k.any(): hairs(pts[k],cols[k],r,m,.1)
 def fushichou():
     begin(11,-30); m=mat('ph',.4,emit=.42,sheen=.3); 
     def cf(p,n,c): k=np.clip((p[:,2]-.45)/.75,0,1)[:,None]; return lin('#C4120A')*(1-k)+lin('#FF7A12')*k
@@ -116,24 +123,27 @@ def fushichou():
     for i in range(8): feathers(V(.5-.035*i,0,1.24)[None],V(-.5-.12*i,(i%2-.5)*.25,1)[None],V(-1,0,-.4)[None],np.array([.44-.02*i]),np.array([.04]),lin('#FF7A12'),lin('#FFE66A'),-.3,m)
     fl=mat('flame',.6,emit=2.2); q=500; b=[]; c=[]
     p=np.concatenate([o for o in K.PTS if len(o)>1500 and len(o)<40000]); p=p[(p[:,0]<.05)&(p[:,2]>.6)]; p=p[K.R.choice(len(p),q)]; s=np.linspace(0,1,8); ln=K.R.uniform(.08,.3,q); ph=K.R.random(q)*6
-    pts=p[:,None]+s[None,:,None]*ln[:,None,None]*V(-.8,0,.75)+(np.sin(s*7+ph[:,None])*.018*s)[...,None]*V(.5,1,.6); hairs(pts,np.stack([lin(x) for x in K.R.choice(['#FF5A10','#FF9A1F','#FFD23A'],q)]),.006,fl,.1)
+    pts=p[:,None]+s[None,:,None]*ln[:,None,None]*V(-.8,0,.75)+(np.sin(s*7+ph[:,None])*.018*s)[...,None]*V(.5,1,.6); flames(p,pts,np.stack([lin(x) for x in K.R.choice(['#FF5A10','#FF9A1F','#FFD23A'],q)]),.006,fl)
 # ---------- mammals
 def quad(col,belly,H=.52,Lh=.42,ch=.25,hipr=.21,legr=.075,leg=None,neck=(.60,.72),head=(.78,.86),hr=.17,snout=.24,sr=(.10,.055),ears='tri',earL=.2,earc=None,tail=None,fur=.055,n=130000,colfn=None,eyec='#C77A1A',slit=False,nose='#120c0c',rad=.003,eyer=.036,stance=1,mouth=None,emitEye=0,lift=.32,clump=.4,cheek=.6,whisk=False):
-    leg=leg or col; hx,hz=head; q=stance
+    leg=leg or col; hx,hz=head; q=0 if K.WALK else stance
     pr=[P((Lh,0,H+.02),(-Lh+.05,0,H+.03),ch,hipr,col,k=.1,fur=fur),P((.1,0,H-.05),(-.1,0,H-.03),ch*.9,ch*.8,col,k=.1,fur=fur),P((Lh,0,H+.08),(hx-.05,0,hz-.04),ch*.8,hr*.82,col,k=.14,fur=fur*1.25,flow=(-.8,0,-.8)),ball((hx,0,hz),(hr*1.06,hr,hr*.92),col,k=.08,fur=fur*.42,flow=(-1,0,-.15)),P((hx+hr*.45,0,hz-hr*.25),(hx+hr*.55+snout,0,hz-hr*.5),sr[0],sr[1],col,k=.08,fur=fur*.18)]
     pr+=mir(lambda s:ball((hx-.01,s*hr*.62,hz-hr*.35),hr*cheek,belly or col,k=.07,fur=fur*.8,flow=(-1,s*.4,-.55)))
+    legpr=[]
     for s in(1,-1):
         f=q*(.17 if s<0 else -.13); b=q*(-.17 if s<0 else .15); y=s*ch*.55; up1=.10*q if f>0 else .0; up2=.10*q if b>0 else 0
         a0=(Lh-.02,y,H-.05); a1=(Lh+f*.45-.02,y,H*.55); a2=(Lh+f,y,H*.22+up1); a3=(Lh+f+.05,y,.045+up1*.8)
-        pr+=[P(a0,a1,legr*1.75,legr*1.05,col,k=.07,fur=fur*.7,flow=(-.2,0,-1)),P(a1,a2,legr*1.05,legr*.75,leg,k=.03,fur=fur*.35,flow=(0,0,-1)),P(a2,a3,legr*.75,legr*.8,leg,k=.03,fur=fur*.3,flow=(0,0,-1)),P(a3,V(*a3)+V(.05,0,-.005),legr*.75,legr*.6,leg,k=.03,fur=fur*.25,flow=(.5,0,-1))]
+        pr+=[P(a0,a1,legr*1.75,legr*1.05,col,k=.07,fur=fur*.7,flow=(-.2,0,-1)),P(a1,a2,legr*1.05,legr*.75,leg,k=.03,fur=fur*.35,flow=(0,0,-1)),P(a2,a3,legr*.75,legr*.8,leg,k=.03,fur=fur*.3,flow=(0,0,-1)),P(a3,V(*a3)+V(.05,0,-.005),legr*.75,legr*.6,leg,k=.03,fur=fur*.25,flow=(.5,0,-1))]; legpr.append((True,s,a0,a1,pr[-4:-3],pr[-3:]))
         c0=(-Lh+.04,y,H-.03); c1=(-Lh+.08+b*.5,y,H*.58); c2=(-Lh-.09+b,y,H*.34+up2); c3=(-Lh-.03+b*1.1,y,.045+up2*.7)
-        pr+=[P(c0,c1,legr*2.3,legr*1.35,col,k=.08,fur=fur*.8,flow=(-.3,0,-1)),P(c1,c2,legr*1.35,legr*.72,leg,k=.04,fur=fur*.45,flow=(-.3,0,-1)),P(c2,c3,legr*.72,legr*.78,leg,k=.03,fur=fur*.3,flow=(0,0,-1)),P(c3,V(*c3)+V(.055,0,-.005),legr*.75,legr*.6,leg,k=.03,fur=fur*.25,flow=(.5,0,-1))]
+        pr+=[P(c0,c1,legr*2.3,legr*1.35,col,k=.08,fur=fur*.8,flow=(-.3,0,-1)),P(c1,c2,legr*1.35,legr*.72,leg,k=.04,fur=fur*.45,flow=(-.3,0,-1)),P(c2,c3,legr*.72,legr*.78,leg,k=.03,fur=fur*.3,flow=(0,0,-1)),P(c3,V(*c3)+V(.055,0,-.005),legr*.75,legr*.6,leg,k=.03,fur=fur*.25,flow=(.5,0,-1))]; legpr.append((False,s,c0,c1,pr[-4:-3],pr[-3:]))
         if ears=='tri': e0=V(hx-.045,s*hr*.62,hz+hr*.6); pr+=[P(e0,e0+V(-.03,s*earL*.25,earL),hr*.42,.012,earc or col,k=.035,fur=fur*.3,flow=(-.1,0,1),sq=(.6,1,1))]
         elif ears=='round': pr+=[ball((hx-.05,s*hr*.75,hz+hr*.78),(.04,earL*.42,earL*.45),earc or col,k=.03,fur=fur*.4,flow=(-.2,s*.4,1))]
         elif ears=='flop': e0=V(hx-.07,s*hr*.75,hz+hr*.65); pr+=[P(e0,e0+V(-.05,s*.06,.08),.055,.045,earc or col,k=.04,fur=fur*.35,flow=(0,s,.2)),P(e0+V(-.05,s*.06,.08),e0+V(.04,s*.12,-.03),.045,.02,earc or col,k=.02,fur=fur*.35,flow=(.3,s*.3,-1))]
     if tail:
         for i in range(len(tail)-1): (a,ra,ca),(b,rb,cb)=tail[i],tail[i+1]; fl=V(*b)-V(*a); pr+=[P(a,b,ra,rb,cb,k=.05,fur=fur*(1.0+ra*9),flow=tuple(fl))]
     bl=lin(belly) if belly else None
+    ids={id(x) for l in legpr for x in l[4]+l[5]}; body=[x for x in pr if id(x) not in ids]
+    for fr,s,h,kn,u,lo in legpr: K.LEGS.append(dict(front=fr,hip=V(*h),knee=V(*kn),up=u,lo=lo,body=body,ph=0 if fr==(s>0) else math.pi))
     def cf(p,nn,c):
         if bl is not None:
             tl=p[:,0]<-Lh-.12; k=np.clip((H-.10-p[:,2])*10,0,1)*(np.abs(p[:,1])<ch*.62)*(p[:,2]>H*.52)+np.clip((p[:,0]-Lh+.02)*5,0,1)*np.clip((hz-hr*.42-p[:,2])*16-np.abs(p[:,1])*3,0,1)*(p[:,2]>H*.62); k=(np.clip(k,0,1)*~tl)[:,None]; c=c*(1-k)+bl*k
@@ -203,12 +213,20 @@ def akuryo():
     raptorbird('#120B1C','#0D0815',('#08050D','#140A22','#25103F'),None,L=1.15,eyec='#FF1A1A',bk='#1C1420',bktip='#4a0d1a',m=m,mc=m,legc='#1d1622',hook=.09,beakL=.32,tipc='#7A1FD0',tailc='#140A22',emitEye=5,headr=.23,wsp=.065,up=1.05)
     for i in range(7): a=(i-3)/3; feathers(V(.42-.03*abs(a),a*.09,1.25)[None],V(-.55,a*.7,1)[None],V(-1,0,-.5)[None],np.array([.48-.1*abs(a)]),np.array([.03]),lin('#12081f'),lin('#A832FF'),-.25,mat('cr',.35,emit=.5))
     eye((.67,0,1.25),.036,(1,0,.35),'#FFB800',.42,True,4)
-    n=700; p=np.concatenate([o for o in K.PTS if 1500<len(o)<40000]); p=p[(p[:,0]<.12)&(p[:,2]>.55)]; p=p[K.R.choice(len(p),n)]; s=np.linspace(0,1,8); ln=K.R.uniform(.06,.3,n); ph=K.R.random(n)*6; pts=p[:,None]+s[None,:,None]*ln[:,None,None]*V(-.35,0,1)+(np.sin(s*6+ph[:,None])*.03*s)[...,None]*V(.7,1,0); hairs(pts,np.stack([lin(x) for x in K.R.choice(['#7A1FD0','#B04CFF','#4A0FA0'],n)]),.0045,pg,.1)
-ALL='egg egg_crack half hiyoko hane niwatori washi fukurou nanairo raichou fushichou rock hebi tanuki kitsune itachi neko karasu toukei yaken moukin akuryo'.split()
+    n=700; p=np.concatenate([o for o in K.PTS if 1500<len(o)<40000]); p=p[(p[:,0]<.12)&(p[:,2]>.55)]; p=p[K.R.choice(len(p),n)]; s=np.linspace(0,1,8); ln=K.R.uniform(.06,.3,n); ph=K.R.random(n)*6; pts=p[:,None]+s[None,:,None]*ln[:,None,None]*V(-.35,0,1)+(np.sin(s*6+ph[:,None])*.03*s)[...,None]*V(.7,1,0); flames(p,pts,np.stack([lin(x) for x in K.R.choice(['#7A1FD0','#B04CFF','#4A0FA0'],n)]),.0045,pg)
+
+FLY=dict(flap=78,lift=.05,bob=0,stride=30); AIR=dict(flap=105,lift=.09,bob=0,tuck=62); Q=dict(tailx=-.5)
+# 名前: (1単位あたりのゲーム内px, コマ数, 動き, 基準x, 基準z)
+SPEC=dict(egg=(33,1,{},0,.5),egg_crack=(33,1,{},0,.5),half=(35,1,{},0,.5),
+ hiyoko=(42,8,dict(roll=5,bob=.025,stride=30),.02,.5),hane=(42,8,dict(roll=4,bob=.025,stride=30,flap=62),.05,.5),niwatori=(37,8,dict(nod=.035,nodz=.95,bob=.015,stride=30),.05,.6),
+ washi=(46,8,FLY,.1,.75),fukurou=(44,8,dict(FLY,flap=66,stride=18),0,.6),nanairo=(46,8,FLY,.05,.65),raichou=(46,8,FLY,.1,.75),fushichou=(50,8,FLY,.1,.75),
+ rock=(38,1,{},0,.3),hebi=(32,8,dict(snake=.1),-.2,.2),tanuki=(29,8,dict(Q,stride=22),.2,.4),kitsune=(28,8,dict(Q,stride=30),.22,.55),itachi=(24,8,dict(Q,stride=32,bob=.035),.1,.3),neko=(28,8,Q,.15,.5),
+ karasu=(31,8,AIR,.1,.8),toukei=(29,8,dict(nod=.035,nodz=1.05,bob=.015,stride=30),.05,.7),yaken=(29,8,dict(Q,stride=34),.25,.6),moukin=(30,8,AIR,.1,.8),akuryo=(62,8,dict(AIR,tuck=25,flap=85),.1,.85))
+TINTS={'kuro':('#30343C',.42),'sakura':('#FFAAC6',.72)}
 if __name__=='__main__':
-    size,sm=int(sys.argv[1]),int(sys.argv[2])
-    for n in sys.argv[3:]:
-        t=time.time()
-        try: globals()[n](); finish(f'r/{n}.png',size,sm); print('OK',n,round(time.time()-t,1),flush=True)
-        except Exception as e:
-            import traceback; traceback.print_exc()
+    sm=int(sys.argv[1])
+    for key in sys.argv[2:]:
+        t=time.time(); n,_,tn=key.partition('@')
+        try:
+            u,fr,o,cx,cz=SPEC[n]; K.WALK=fr>1 and 'tuck' not in o; K.TINT=TINTS.get(tn); globals()[n](); K.animate(key.replace('@','_'),u*(4.4 if n=='hiyoko' else 2.4),fr,o,sm,cx=cx,cz=cz); print('OK',key,round(time.time()-t,1),flush=True)
+        except Exception: import traceback; traceback.print_exc()
