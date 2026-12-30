@@ -52,7 +52,7 @@ def niwatori():
     for s in(1,-1): eye((.49,s*.125,1.225),.03,(.35,s,.1),'#E06A10',.5)
     beak((.55,0,1.19),(.70,0,1.15),.045,'#EFA52E',hook=.02); legs_bird([(.03,-.16,.3),(.03,.16,.3)],[(.16,-.16,0),(-.1,.16,.04)],'#EDB43A',.03)
 # ---------- raptors & fantasy birds
-def raptorbird(body,head,wingc,belly,L=.85,size=.08,eyec='#FFC21A',bk='#F2A91C',bktip='#3a3230',up=.95,m=None,mc=None,tailc=None,legc='#F0B429',tipc=None,extra=None,colfn=None,hook=.07,beakL=.2,band=None,brow=True,emitEye=0,wsp=.05,headr=.17):
+def raptorbird(body,head,wingc,belly,L=.85,size=.08,eyec='#FFC21A',bk='#F2A91C',bktip='#3a3230',up=.95,m=None,mc=None,tailc=None,legc='#F0B429',tipc=None,extra=None,colfn=None,hook=.07,beakL=.2,band=None,brow=True,emitEye=0,wsp=.05,headr=.17,fierce=False,browc=None,legr=.032,splay=.15,gape=0):
     pr=[P((-.32,0,.62),(.2,0,.78),.17,.25,body,k=.1,fur=.05,flow=(-1,0,-.3)),P((.2,0,.8),(.42,0,1.02),.22,.15,body,k=.14,fur=.05,flow=(-.7,0,-1)),ball((.47,0,1.08),(headr*1.12,headr*.92,headr*.95),head,k=.1,fur=.036,flow=(-1,0,-.35))]
     pr+=mir(lambda s:P((-.05,s*.14,.58),(.06,s*.15,.38),.14,.06,body,k=.07,fur=.05,flow=(.1,0,-1)))
     if extra: pr+=extra
@@ -64,10 +64,15 @@ def raptorbird(body,head,wingc,belly,L=.85,size=.08,eyec='#FFC21A',bk='#F2A91C',
     fan((-.42,0,.6),(-1,0,-.12),'side',11,.42,.66,.085,tailc or wingc[0],tipc or tailc or wingc[1],m=m,band=band)
     h=V(.47,0,1.08)
     for s in(1,-1):
+        if fierce=='mask': continue # 目と眉は仮面側で作る
+        if fierce: # つり上がった細い目：前下がりの太い眉で上半分を隠す
+            eye(h+V(headr*.60,s*headr*.70,headr*.12),headr*.27,(.9,s*.9,-.05),eyec,.34,True,emitEye,ring='#050202')
+            solid([P(h+V(-headr*.25,s*headr*.98,headr*.72),h+V(headr*.55,s*headr*.92,headr*.40),headr*.07,headr*.17,browc or head,k=.03),P(h+V(headr*.55,s*headr*.92,headr*.40),h+V(headr*1.12,s*headr*.42,headr*.10),headr*.17,headr*.12,browc or head,k=.03)],mat('brow',.45,coat=.2),70)
+            continue
         eye(h+V(headr*.52,s*headr*.76,headr*.16),headr*.25,(.75,s,.02),eyec,.48,emit=emitEye)
         if brow: solid([P(h+V(headr*.15,s*headr*.86,headr*.47),h+V(headr*1.0,s*headr*.55,headr*.28),.032*headr/.17,.018*headr/.17,np.array(lin(head))*.75,k=.02)],mc or FM(),60)
-    beak(h+V(headr*.85,0,-headr*.05),h+V(headr*.85+beakL,0,-headr*.2),headr*.42,bk,hook=hook,tipcol=bktip)
-    legs_bird([(.06,-.15,.42),(.02,.15,.42)],[(.18,-.15,.08),(.06,.15,.04)],legc,.032,claw='#1a1414',splay=.15)
+    beak(h+V(headr*.85,0,-headr*.05),h+V(headr*.85+beakL,0,-headr*.2),headr*(.50 if fierce else .42),bk,hook=hook,tipcol=bktip,gape=gape)
+    legs_bird([(.06,-.15,.42),(.02,.15,.42)],[(.18,-.15,.08),(.06,.15,.04)],legc,legr,claw='#1a1414',splay=splay)
 def washi(): begin(7,-30); raptorbird('#4A2C1B','#FFF9EE',('#2C1A12','#3A2417','#5A3822'),None,tailc='#F7F1E6',L=.9)
 def fukurou():
     begin(8,-52); B='#A98B66'
@@ -115,15 +120,20 @@ def flames(p,pts,cols,r,m):
         with K.grp(g):
             if k.any(): hairs(pts[k],cols[k],r,m,.1)
 def fushichou():
-    begin(11,-30); m=mat('ph',.4,emit=.42,sheen=.3); 
-    def cf(p,n,c): k=np.clip((p[:,2]-.45)/.75,0,1)[:,None]; return lin('#C4120A')*(1-k)+lin('#FF7A12')*k
-    raptorbird('#E03510','#FF8A1E',('#D41C08','#F2500E','#FF9A1F'),'#FFC83A',L=1.05,eyec='#FFB000',bk='#FFD05A',bktip='#B8480A',m=m,mc=m,tipc='#FFD53A',tailc='#E0300A',legc='#E8901E',colfn=None,emitEye=.5,wsp=.055)
-    n=9
-    for i in range(n): a=(i-4)/4; feathers(V(-.42,.04*a,.6)[None],V(-1,a*.2,-.2+.6*a)[None],V(-.1,SIDE(),.3)[None],np.array([1.4-.25*abs(a)]),np.array([.07]),lin('#E0300A'),lin('#FFE04A'),.1,m,18,curl=.28*SIDE()*(-1)**i)
-    for i in range(8): feathers(V(.5-.035*i,0,1.24)[None],V(-.5-.12*i,(i%2-.5)*.25,1)[None],V(-1,0,-.4)[None],np.array([.44-.02*i]),np.array([.04]),lin('#FF7A12'),lin('#FFE66A'),-.3,m)
-    fl=mat('flame',.6,emit=2.2); q=500; b=[]; c=[]
-    p=np.concatenate([o for o in K.PTS if len(o)>1500 and len(o)<40000]); p=p[(p[:,0]<.05)&(p[:,2]>.6)]; p=p[K.R.choice(len(p),q)]; s=np.linspace(0,1,8); ln=K.R.uniform(.08,.3,q); ph=K.R.random(q)*6
-    pts=p[:,None]+s[None,:,None]*ln[:,None,None]*V(-.8,0,.75)+(np.sin(s*7+ph[:,None])*.018*s)[...,None]*V(.5,1,.6); flames(p,pts,np.stack([lin(x) for x in K.R.choice(['#FF5A10','#FF9A1F','#FFD23A'],q)]),.006,fl)
+    begin(11,-30); m=mat('ph',.38,emit=.22,sheen=.25,coat=.15); hot=mat('hot',.4,emit=.7)
+    def cf(p,n,c): # 背は黒みのある深紅、胸は燃える橙
+        k=np.clip((p[:,0]*.8-(p[:,2]-.75)*.9)*3,0,1)[:,None]; return lin('#6E0608')*(1-k)+lin('#FF5A0A')*k
+    raptorbird('#8E0A0A','#B3120C',('#7A0508','#C41A08','#8E0A0A'),None,L=1.32,eyec='#FFE23A',bk='#2A0E0A',bktip='#120404',m=m,mc=m,tipc='#FFC61A',tailc='#7A0508',legc='#3A1410',colfn=cf,emitEye=4,wsp=.066,up=1.12,headr=.205,beakL=.27,hook=.12,fierce=True,browc='#3A0406',legr=.045,splay=.24,gape=.13)
+    side=SIDE()
+    for i in range(11): # 長くしなる尾羽
+        a=(i-5)/5; L=1.95-.55*abs(a)
+        feathers(V(-.42,.04*a,.6)[None],V(-1,a*.2,-.32+.62*a)[None],V(-.1,side,.3)[None],np.array([L]),np.array([.075]),lin('#8E0A0A'),lin('#FFB414'),.1,m,22,curl=.30*side*(-1)**i)
+        feathers(V(-.44,.04*a+side*.03,.6)[None],V(-1,a*.2,-.32+.62*a)[None],V(-.1,side,.3)[None],np.array([L*.9]),np.array([.022]),lin('#FF4A00'),lin('#FFC030'),.1,hot,22,curl=.30*side*(-1)**i)
+    for i in range(9): # 王冠のような逆立つ冠羽
+        feathers(V(.55-.045*i,(i%2-.5)*.05,1.24-.004*i*i)[None],V(-.75-.10*i,(i%2-.5)*.3,1.05-.05*i)[None],V(-1,0,-.4)[None],np.array([.62-.025*i]),np.array([.045]),lin('#C41A08'),lin('#FFE04A'),-.32,hot if i%3==0 else m)
+    fl=mat('flame',.6,emit=3.2); q=1500
+    p=np.concatenate([o for o in K.PTS if len(o)>1500 and len(o)<40000]); p=p[(p[:,0]<.12)&(p[:,2]>.6)]; p=p[K.R.choice(len(p),q)]; s=np.linspace(0,1,8); ln=K.R.uniform(.10,.42,q); ph=K.R.random(q)*6
+    pts=p[:,None]+s[None,:,None]*ln[:,None,None]*V(-.9,0,.6)+(np.sin(s*7+ph[:,None])*.025*s)[...,None]*V(.5,1,.6); flames(p,pts,np.stack([lin(x) for x in K.R.choice(['#FF3A06','#FF7A10','#FFC21A'],q)]),.0075,fl)
 # ---------- mammals
 def quad(col,belly,H=.52,Lh=.42,ch=.25,hipr=.21,legr=.075,leg=None,neck=(.60,.72),head=(.78,.86),hr=.17,snout=.24,sr=(.10,.055),ears='tri',earL=.2,earc=None,tail=None,fur=.055,n=130000,colfn=None,eyec='#C77A1A',slit=False,nose='#120c0c',rad=.003,eyer=.036,stance=1,mouth=None,emitEye=0,lift=.32,clump=.4,cheek=.6,whisk=False):
     leg=leg or col; hx,hz=head; q=0 if K.WALK else stance
@@ -209,19 +219,32 @@ def toukei():
     for s in(1,-1): eye((.455,s*.105,1.305),.027,(.5,s,.05),'#FFB000',.42)
     beak((.5,0,1.27),(.64,0,1.22),.04,'#E8B040',hook=.035); legs_bird([(.04,-.15,.36),(.04,.15,.36)],[(.2,-.15,.05),(-.1,.15,0)],'#E0A82E',.032,splay=.16); solid([P((x-.05,s*.15,.14),(x-.16,s*.14,.17),.018,.002,'#EFE2C0') for x,s in((.18,-1),(-.06,1))],mat('spur',.3,coat=.4),70)
 def akuryo():
-    begin(22,ENY+8); m=mat('ak',.4,coat=.2,metal=.1,sheen=.2); pg=mat('pg',.5,emit=3.2)
-    raptorbird('#120B1C','#0D0815',('#08050D','#140A22','#25103F'),None,L=1.15,eyec='#FF1A1A',bk='#1C1420',bktip='#4a0d1a',m=m,mc=m,legc='#1d1622',hook=.09,beakL=.32,tipc='#7A1FD0',tailc='#140A22',emitEye=5,headr=.23,wsp=.065,up=1.05)
-    for i in range(7): a=(i-3)/3; feathers(V(.42-.03*abs(a),a*.09,1.25)[None],V(-.55,a*.7,1)[None],V(-1,0,-.5)[None],np.array([.48-.1*abs(a)]),np.array([.03]),lin('#12081f'),lin('#A832FF'),-.25,mat('cr',.35,emit=.5))
-    eye((.67,0,1.25),.036,(1,0,.35),'#FFB800',.42,True,4)
-    n=700; p=np.concatenate([o for o in K.PTS if 1500<len(o)<40000]); p=p[(p[:,0]<.12)&(p[:,2]>.55)]; p=p[K.R.choice(len(p),n)]; s=np.linspace(0,1,8); ln=K.R.uniform(.06,.3,n); ph=K.R.random(n)*6; pts=p[:,None]+s[None,:,None]*ln[:,None,None]*V(-.35,0,1)+(np.sin(s*6+ph[:,None])*.03*s)[...,None]*V(.7,1,0); flames(p,pts,np.stack([lin(x) for x in K.R.choice(['#7A1FD0','#B04CFF','#4A0FA0'],n)]),.0045,pg)
+    begin(22,ENY+8); m=mat('ak',.36,coat=.25,metal=.15,sheen=.25); pg=mat('pg',.5,emit=4); bone=mat('bone',.55,coat=.1,sss=.1,bump=('n',14,.5)); B='#CFC2A6'; core=mat('core',.4,emit=5)
+    raptorbird('#120B1C','#0D0815',('#07040C','#160826','#1C0C30'),None,L=1.45,eyec='#FF1206',bk='#B9AB8C',bktip='#3a0a12',m=m,mc=m,legc='#2a1f2c',hook=.17,beakL=.46,tipc='#8A22E8',tailc='#0E0718',emitEye=9,headr=.27,wsp=.075,up=1.15,fierce='mask',browc=B,legr=.055,splay=.30,gape=.2)
+    # 下側のもう一対の翼
+    for s in(1,-1): wing((-.02,s*.18,.78),(-.20,s*.46,.82),(-.14,s*.74,1.02),(-.30,s*.94,1.14),(-1,s*.16,-.5),'#07040C','#160826','#1C0C30',L=1.05,width=.065,m=m,mc=m,up=(0,s,-.3),tipc='#B02BFF')
+    h=V(.47,0,1.08); R_=.27
+    # 骨の仮面：額・頬・鼻筋
+    solid([ball(h+V(.06,0,.10),(R_*.98,R_*.80,R_*.80),B,k=.04)]+[P(h+V(.18,0,.17),h+V(.42,0,.06),.10,.07,B,k=.06)]+mir(lambda s:P(h+V(.16,s*.17,-.06),h+V(.30,s*.10,-.07),.05,.05,B,k=.08)),bone,120)
+    for s in(1,-1): # 眼窩の奥で燃える目
+        e=h+V(R_*.80,s*R_*.62,R_*.14); solid([ball(e+V(.0,s*.012,-.005),(.088,.045,.066),'#0A0206')],mat('sock',.9),60); eye(e+V(.012,s*.036,-.012),.036,(.8,s,0),'#FF1206',.2,True,9,ring='#FF3A10')
+        solid([P(e+V(-.12,s*.035,.11),e+V(.11,-s*.01,.030),.034,.030,B,k=.02)],bone,60)
+        # 後ろへ反る角
+        c=[V(.46,s*.13,1.26),V(.40,s*.27,1.44),V(.30,s*.37,1.64),V(.24,s*.40,1.86),V(.30,s*.36,2.06)]; w=[.066,.056,.042,.026,.004]
+        solid([P(c[i],c[i+1],w[i],w[i+1],['#6E6252','#5A4E44','#3E3436','#241C24'][i],k=.03) for i in range(4)],bone,110)
+        for k in range(3): solid([P(h+V(.40+.09*k,s*.07,-.12-.012*k),h+V(.41+.09*k,s*.072,-.20-.012*k),.016,.002,'#EFE6D0',k=.004)],mat('tooth',.25,coat=.5),40)
+    # 胸の裂け目からのぞく燃える核
+    solid([P((.55,0,.90),(.45,0,.66),.055,.03,'#E060FF',sq=(1,1.5,1))]+mir(lambda s:P((.54,s*.02,.82),(.42,s*.19,.90),.026,.004,'#C030FF',k=.02))+mir(lambda s:P((.50,s*.02,.74),(.38,s*.18,.68),.024,.004,'#C030FF',k=.02)),core,110)
+    for i in range(9): a=(i-4)/4; feathers(V(.36-.03*abs(a),a*.12,1.26)[None],V(-.6,a*.7,1)[None],V(-1,0,-.5)[None],np.array([.66-.16*abs(a)]),np.array([.036]),lin('#12081f'),lin('#B02BFF'),-.25,mat('cr',.35,emit=.7))
+    n=1800; p=np.concatenate([o for o in K.PTS if 1500<len(o)<40000]); p=p[(p[:,0]<.12)&(p[:,2]>.5)]; p=p[K.R.choice(len(p),n)]; s=np.linspace(0,1,8); ln=K.R.uniform(.10,.46,n); ph=K.R.random(n)*6; pts=p[:,None]+s[None,:,None]*ln[:,None,None]*V(-.45,0,1)+(np.sin(s*6+ph[:,None])*.035*s)[...,None]*V(.7,1,0); flames(p,pts,np.stack([lin(x) for x in K.R.choice(['#7A1FD0','#C04CFF','#4A0FA0'],n)]),.006,pg)
 
 FLY=dict(flap=78,lift=.05,bob=0,stride=30); AIR=dict(flap=105,lift=.09,bob=0,tuck=62); Q=dict(tailx=-.5)
 # 名前: (1単位あたりのゲーム内px, コマ数, 動き, 基準x, 基準z)
 SPEC=dict(egg=(33,1,{},0,.5),egg_crack=(33,1,{},0,.5),half=(35,1,{},0,.5),
  hiyoko=(42,8,dict(roll=5,bob=.025,stride=30),.02,.5),hane=(42,8,dict(roll=4,bob=.025,stride=30,flap=62),.05,.5),niwatori=(37,8,dict(nod=.035,nodz=.95,bob=.015,stride=30),.05,.6),
- washi=(46,8,FLY,.1,.75),fukurou=(44,8,dict(FLY,flap=66,stride=18),0,.6),nanairo=(46,8,FLY,.05,.65),raichou=(46,8,FLY,.1,.75),fushichou=(50,8,FLY,.1,.75),
+ washi=(46,8,FLY,.1,.75),fukurou=(44,8,dict(FLY,flap=66,stride=18),0,.6),nanairo=(46,8,FLY,.05,.65),raichou=(46,8,FLY,.1,.75),fushichou=(60,8,FLY,.1,.75),
  rock=(38,1,{},0,.3),hebi=(32,8,dict(snake=.1),-.2,.2),tanuki=(29,8,dict(Q,stride=22),.2,.4),kitsune=(28,8,dict(Q,stride=30),.22,.55),itachi=(24,8,dict(Q,stride=32,bob=.035),.1,.3),neko=(28,8,Q,.15,.5),
- karasu=(31,8,AIR,.1,.8),toukei=(29,8,dict(nod=.035,nodz=1.05,bob=.015,stride=30),.05,.7),yaken=(29,8,dict(Q,stride=34),.25,.6),moukin=(30,8,AIR,.1,.8),akuryo=(62,8,dict(AIR,tuck=25,flap=85),.1,.85))
+ karasu=(31,8,AIR,.1,.8),toukei=(29,8,dict(nod=.035,nodz=1.05,bob=.015,stride=30),.05,.7),yaken=(29,8,dict(Q,stride=34),.25,.6),moukin=(30,8,AIR,.1,.8),akuryo=(80,8,dict(AIR,tuck=25,flap=85),.1,.85))
 TINTS={'kuro':('#30343C',.42),'sakura':('#FFAAC6',.72)}
 if __name__=='__main__':
     sm=int(sys.argv[1])

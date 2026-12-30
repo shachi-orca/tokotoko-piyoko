@@ -10,7 +10,7 @@ python chars.py 24 hiyoko hiyoko@kuro kitsune   # 数字は画質、続けてキ
 python pack.py s ../../game.html
 ```
 
-`pack.py` は `s/` にあるキャラだけで埋め込みデータ全体を作り直すため、埋め込む前に全キャラ分を描画してください。
+`pack.py` は `s/` にあるキャラだけを差し替え、残りは埋め込み済みの画像をそのまま使います。
 キャラ名と大きさ・動きの設定は `chars.py` の `SPEC` にあります。
 
 ## 背景素材
