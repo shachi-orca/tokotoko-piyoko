@@ -213,7 +213,7 @@ const LANE_SCALE=[0.76,1,1.25], LANE_FRAMES=8, PLAYER_X=150, SPAWN_X=960;
 const STAGE_SIZE=[[24,30,280],[24,30,280],[28,32,278],[30,34,276],[38,38,272],[40,40,270],
   [44,44,266],[44,44,266],[46,46,264],[46,46,264],[52,52,258]]; // 幅・高さ・接地時のy
 const OWL_SLOW=120, OWL_CHARM=90;
-let lane,laneF,waveCount; // lane：行き先のレーン、laneF：移動中の位置（小数）
+let lane,laneF,waveTries,pendingSpeed; // lane：行き先のレーン、laneF：移動中の位置（小数）
 function moveLane(dir){
   if(state!=='playing') return;
   const next=Math.max(0,Math.min(2,lane+dir));
@@ -234,8 +234,9 @@ function advanceEnemy(o,cs,slowT,charmT,playerW){
 }
 // いまの状態から全部の敵をやり過ごせる手順を探し、最初の一手を返す（無ければnull）。
 // 4フレーム刻み・1段ジャンプのみ・当たり判定を少し広げて調べるので、見つかれば実際には余裕がある
-const PLAN_STEP=4, PLAN_MARGIN=10;
-function planEscape(enemies){
+// delay：最初の何刻みを「反応が間に合わず何もしない」とみなすか（既定12フレーム）
+const PLAN_STEP=4, PLAN_DELAY=3;
+function planEscape(enemies,delay=PLAN_DELAY,margin=Math.max(10,gameSpeed*2)){
   const cs=getStage(), [w,h,gy]=STAGE_SIZE[Math.min(10,cs+1)], g=DIFF[diffKey].gravity, curW=STAGE_SIZE[cs][0];
   // 高さの推移：0番=接地、続いて通常ジャンプ、最後に現在の空中姿勢の続き
   const ys=[Array(PLAN_STEP).fill(gy)], next=[0];
@@ -256,15 +257,18 @@ function planEscape(enemies){
     const row=[[],[],[]]; let left=false;
     for(const o of sim){
       advanceEnemy(o,cs,slow,charm,curW);
-      if(o.x+o.w<PLAYER_X-PLAN_MARGIN) continue;
+      if(o.x+o.w<PLAYER_X-margin) continue;
       left=true;
-      if(o.x<PLAYER_X+w+PLAN_MARGIN) row[o.lane].push(o.y,o.y+o.h);
+      if(o.x<PLAYER_X+w+margin) row[o.lane].push(o.y,o.y+o.h);
     }
     if(slow>0) slow--; if(charm>0) charm--;
     near.push(row);
     if(!left&&near.length%PLAN_STEP===0) break;
   }
   const steps=Math.floor(near.length/PLAN_STEP);
+  // レーン移動の途中なら、着くまでは元のレーンの敵にも当たりうる
+  const transit=Math.ceil(Math.abs(lane-laneF)*LANE_FRAMES), from=lane+Math.sign(laneF-lane);
+  for(let f=0;f<Math.min(transit,near.length);f++) near[f][lane].push(...near[f][from]);
   const free=(t,l,a)=>{
     if(t>=steps) return true;
     for(let i=0;i<PLAN_STEP;i++){
@@ -278,6 +282,7 @@ function planEscape(enemies){
   const tryFrom=(t,l,a)=>{ // aはこの刻みで取る姿勢
     if(!free(t,l,a)) return null;
     if(ok[t+1][l*A+next[a]]) return 0;
+    if(t<delay) return null;
     const b=next[a];
     for(const m of [l-1,l+1]) // レーン移動は2刻み。その間は両方のレーンが空いていること
       if(m>=0&&m<3&&free(t,m,a)&&free(t+1,l,b)&&free(t+1,m,b)&&ok[t+2][m*A+next[b]]) return m-l;
@@ -285,33 +290,43 @@ function planEscape(enemies){
   };
   const best=(t,l,a)=>{
     let r=tryFrom(t,l,a); if(r!==null) return{move:r,jump:false};
-    if(a===0){r=tryFrom(t,l,jumpAt); if(r!==null) return{move:r,jump:true};}
+    if(a===0&&t>=delay){r=tryFrom(t,l,jumpAt); if(r!==null) return{move:r,jump:true};}
     return null;
   };
   for(let t=steps-1;t>0;t--) for(let l=0;l<3;l++) for(let a=0;a<A;a++) if(best(t,l,a)) ok[t][l*A+a]=1;
   return best(0,lane,start);
 }
-// 1波ぶんの敵を作る。避けられない組み合わせなら作り直し、だめなら今回は出さない
+// 1波ぶんの敵を作る。避けられない組み合わせなら出さずに、次のフレームで作り直す
+// （重い処理なので1フレームに1回だけ試す）
 function spawnWave(cs){
   const all=Object.keys(ENEMY_SPEC).filter(k=>cs>=ENEMY_SPEC[k].debut);
   const p3=0.08+cs*0.025, p2=0.45, roll=Math.random();
-  let count=roll<p3?3:roll<p3+p2?2:1;
-  for(let tries=0;tries<6;tries++){
-    if(tries>=3) count=1;
-    // 立ち止まったままでは進めないよう、いまのレーンを狙うことが多い
-    const lanes=[0,1,2].sort(()=>Math.random()-0.5);
-    if(Math.random()<0.6){lanes.splice(lanes.indexOf(lane),1);lanes.unshift(lane);}
-    const wave=lanes.slice(0,count).map((l,i)=>{
-      const pool=all.filter(k=>k!==lastEnemyType), t=pool[Math.floor(Math.random()*pool.length)], sp=ENEMY_SPEC[t];
-      // 得点は1波につき1点（敵の数が増えても進化の速さを変えない）
-      return{x:SPAWN_X,y:sp.y,w:sp.w,h:sp.h,sp:sp.speed,type:t,lane:l,pt:i===0?1:0};
-    });
-    if(planEscape([...obstacles,...wave])){
-      obstacles.push(...wave); lastEnemyType=wave[0].type; waveCount++;
-      return true;
-    }
+  const count=waveTries>=3?1:roll<p3?3:roll<p3+p2?2:1;
+  // 立ち止まったままでは進めないよう、いまのレーンを狙うことが多い
+  const lanes=[0,1,2].sort(()=>Math.random()-0.5);
+  if(Math.random()<0.6){lanes.splice(lanes.indexOf(lane),1);lanes.unshift(lane);}
+  const wave=lanes.slice(0,count).map((l,i)=>{
+    const pool=all.filter(k=>k!==lastEnemyType), t=pool[Math.floor(Math.random()*pool.length)], sp=ENEMY_SPEC[t];
+    // 得点は1波につき1点（敵の数が増えても進化の速さを変えない）
+    return{x:SPAWN_X,y:sp.y,w:sp.w,h:sp.h,sp:sp.speed,type:t,lane:l,pt:i===0?1:0};
+  });
+  if(!planEscape([...obstacles,...wave])){waveTries++;return false;}
+  obstacles.push(...wave); lastEnemyType=wave[0].type; waveTries=0;
+  return true;
+}
+// 加速すると敵とジャンプのタイミングがずれるので、逃げ道が残ると確かめてから速くする
+function applySpeedUp(){
+  if(!pendingSpeed) return;
+  const old=gameSpeed; gameSpeed+=pendingSpeed;
+  if(planEscape(obstacles)) pendingSpeed=0; else gameSpeed=old;
+}
+// 進化で体の大きさや敵の動きが変わり、逃げ道が消えたときは近い敵から退場させる
+function clearIfTrapped(){
+  while(!planEscape(obstacles)){
+    const near=obstacles.filter(o=>o.type!=='akuryo'&&o.x+o.w>px).sort((a,b)=>a.x-b.x)[0];
+    if(!near) return;
+    obstacles=obstacles.filter(o=>o!==near);
   }
-  return false;
 }
 // 特殊能力の標的：同じレーンの敵を優先し、いなければ一番近い敵
 function pickTarget(range){
@@ -388,7 +403,7 @@ function reset(){
   gameSpeed=d.speed; 
   const gravity=d.gravity;
   window._gravity=gravity;
-  px=PLAYER_X; lane=1; laneF=1; waveCount=0; pW=24; pH=30; py=GROUND-pH;
+  px=PLAYER_X; lane=1; laneF=1; waveTries=0; pendingSpeed=0; pW=24; pH=30; py=GROUND-pH;
   pvx=0; pvy=0; jumping=false; jumpCount=0; jumpTotal=0; spaceDown=false;
   score=0; distance=0; cloverCount=0; frame=0;
   spawnTimer=0; itemSpawnTimer=0; lastEnemyType=null;
@@ -592,6 +607,9 @@ function update(){
   const groundY=STAGE_SIZE[cs][2];
   pW=STAGE_SIZE[cs][0]; pH=STAGE_SIZE[cs][1];
 
+  if(evolveTimer===60) clearIfTrapped();
+  else if(pendingSpeed&&frame%6===0) applySpeedUp();
+
   // レーン移動
   laneF+=Math.max(-1/LANE_FRAMES,Math.min(1/LANE_FRAMES,lane-laneF));
 
@@ -633,8 +651,7 @@ function update(){
   const safetyMult=jumpLimitNow===1?1.7:jumpLimitNow===2?1.25:1.0;
   interval=Math.max(interval,airtime*safetyMult);
   if(spawnTimer>interval&&owlCharmTimer<=0){
-    spawnTimer=0;
-    if(!spawnWave(cs)) spawnTimer=interval-12; // 避けられる配置が無ければ少し待って作り直す
+    if(spawnWave(cs)) spawnTimer=0;
   }
 
   // 悪霊鴉ボス（不死鳥ステージ限定・その場ホバー型）
@@ -764,7 +781,7 @@ function update(){
   for(const obs of obstacles){
     advanceEnemy(obs,cs,owlSlowmoTimer,owlCharmTimer,pW);
     if(obs.x+obs.w<-60){
-      if(obs.pt){score++; if(score%5===0) gameSpeed+=0.4;}
+      if(obs.pt){score++; if(score%5===0) pendingSpeed+=0.4;}
       continue; // 画面外へ消える
     }
     const hit=inLane(obs)&&px<obs.x+obs.w&&px+pW>obs.x&&py<obs.y+obs.h&&py+pH>obs.y;
